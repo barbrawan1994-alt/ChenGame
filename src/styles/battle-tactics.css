@@ -28,9 +28,6 @@
 .tactical-status.opening { color:#f2b29f; border-color:#966659; }
 .tactical-status.focus { color:#a4dfd7; border-color:#648b83; }
 .tactical-status.guard { color:#c9d9c7; border-color:#71846b; }
-.spirit-app .pc-battle-screen .battle-move-button { background:#22352f !important; border-color:#52695c !important; }
-.spirit-app .pc-battle-screen .battle-move-button:hover:not(:disabled) { background:#30483c !important; }
-.spirit-app .pc-battle-screen .battle-action-list .action-btn-h { background:#2c3d35 !important; border-color:#667b6b !important; }
 .spirit-app .pc-battle-screen .battle-shared-energy { border-radius:4px !important; box-shadow:none !important; background:#1c2c27eb !important; }
 @keyframes combat-breathe { 0%,100% { transform:translateY(0); } 50% { transform:translateY(-3px); } }
 @keyframes combat-hit { 20% { transform:translateX(-4px); filter:brightness(1.35); } 65% { transform:translateX(3px); } 100% { transform:translateX(0); } }
@@ -43,8 +40,8 @@
 .spirit-app .pc-battle-screen .enemy-zone-v2,
 .spirit-app .pc-battle-screen .player-zone-v2 { inset:0 !important; width:100%; height:100%; pointer-events:none; }
 .spirit-app .pc-battle-screen .sprite-wrapper { position:absolute !important; margin:0 !important; transform:translate(-50%,-50%); pointer-events:auto; }
-.spirit-app .pc-battle-screen .enemy-zone-v2 > .sprite-wrapper { left:69%; top:55%; }
-.spirit-app .pc-battle-screen .player-zone-v2 > .sprite-wrapper { left:31%; top:62%; }
+.spirit-app .pc-battle-screen .enemy-zone-v2:not(.double-mode) > .sprite-wrapper { left:69%; top:55%; }
+.spirit-app .pc-battle-screen .player-zone-v2:not(.double-mode) > .sprite-wrapper { left:31%; top:62%; }
 .spirit-app .pc-battle-screen .sprite-v2 { width:210px; height:210px; max-width:22cqw; max-height:none; }
 @supports (height:1cqh) {
   .spirit-app .pc-battle-screen .sprite-v2 { width:min(260px,40cqh); height:min(260px,40cqh); }
@@ -54,29 +51,36 @@
 .spirit-app .pc-battle-screen .battle-platform { width:110%; height:18%; bottom:-4%; }
 .spirit-app .pc-battle-screen .hud-card { position:absolute; width:264px; min-width:0; max-width:27%; max-height:36%; overflow:auto; margin:0 !important; padding:9px 11px; box-sizing:border-box; pointer-events:auto; background:#20292def !important; border-color:#657779 !important; scrollbar-width:thin; }
 .spirit-app .pc-battle-screen .player-zone-v2 > .hud-card { left:18px; top:16px; bottom:auto; }
-.spirit-app .pc-battle-screen .enemy-zone-v2 > .hud-card { right:86px; top:16px; }
+.spirit-app .pc-battle-screen .enemy-zone-v2:not(.double-mode) > .hud-card { right:86px; top:16px; }
 .spirit-app .pc-battle-screen .battle-shared-energy { top:auto !important; bottom:14px; left:18px !important; max-width:23% !important; transform:none; }
 .spirit-app .pc-battle-screen .battle-log-container { width:44% !important; bottom:12px !important; }
 .spirit-app .pc-battle-screen .battle-msg-item { background:#20292df2 !important; border:1px solid #718085 !important; border-radius:4px !important; box-shadow:none !important; }
-.spirit-app .pc-battle-screen .battle-command-deck { background:#1d2528; border-color:#748381; }
-.spirit-app .pc-battle-screen .battle-move-button { background:#293438 !important; border-color:#526266 !important; border-left-color:var(--move-accent) !important; }
-.spirit-app .pc-battle-screen .battle-move-button:hover:not(:disabled) { background:#354349 !important; }
+.spirit-app .pc-battle-screen .battle-command-deck { background:linear-gradient(170deg,#142e36,#101d29); border-color:#648e89; }
+.spirit-app .pc-battle-screen .battle-move-button:not([data-opening=ready]) { background:linear-gradient(114deg,color-mix(in srgb,var(--move-accent) 14%,#162b36),#182e37 78%) !important; border-color:#496773 !important; border-left-color:var(--move-accent) !important; border-radius:7px !important; }
+.spirit-app .pc-battle-screen .battle-move-button:not([data-opening=ready]):hover:not(:disabled) { border-color:var(--move-accent) !important; background:#304c51 !important; }
 .spirit-app .pc-battle-screen .battle-action-list .action-btn-h { background:#303b3d !important; border-color:#667773 !important; }
 .spirit-app .battle-stage-double .double-mode .sprite-v2 { width:min(160px,25cqh); height:min(160px,25cqh); }
-.spirit-app .battle-stage-double .enemy-zone-v2 > .sprite-wrapper { left:62%; top:37%; }
-.spirit-app .battle-stage-double .enemy-zone-v2.battle-slot-secondary > .sprite-wrapper { left:38%; }
 .spirit-app .battle-stage-double .player-zone-v2 > .sprite-wrapper { left:38%; top:68%; }
 .spirit-app .battle-stage-double .player-zone-v2.battle-slot-secondary > .sprite-wrapper { left:62%; }
 .spirit-app .battle-stage-double .double-mode > .hud-card { width:232px; max-width:25%; max-height:39%; }
 .spirit-app .battle-stage-double .player-zone-v2 > .hud-card { top:auto; bottom:42px; }
 .spirit-app .battle-stage-double .player-zone-v2.battle-slot-secondary > .hud-card { left:auto; right:86px; }
-.spirit-app .battle-stage-double .enemy-zone-v2.battle-slot-secondary > .hud-card { left:18px; right:auto; }
 .spirit-app .battle-stage-double .battle-shared-energy { bottom:auto; top:48px !important; left:50% !important; max-width:35% !important; transform:translateX(-50%); }
 .battle-double-step { display:flex; gap:12px; align-items:center; min-height:24px; padding:2px 4px; color:#bad3d8; font-size:12px; border-bottom:1px solid #44565a; }
 .battle-double-step > span:first-child { color:#e1bc83; }
 .spirit-app .pc-battle-screen .battle-double-indicator { background:#253c40 !important; border-radius:4px !important; border-color:#69959b !important; }
-.spirit-app .pc-battle-screen .battle-target-options button { border-radius:4px !important; background:#423638 !important; border:1px solid #b28688 !important; box-shadow:none !important; }
+.spirit-app .pc-battle-screen .battle-target-options [data-preview=true] { background:#364746; border-color:#f9cf74; box-shadow:inset 0 -3px #f9cf74; }
+.spirit-app .pc-battle-screen .battle-target-options [data-cancel-target] { border-radius:6px !important; color:#e1ede9 !important; }
 .spirit-app .pc-battle-screen .sprite-wrapper { border-radius:4px !important; box-shadow:none !important; }
+.pc-battle-screen .sprite-wrapper[data-targeted=true]::after {
+  content:''; position:absolute; inset:-5px; z-index:2; pointer-events:none;
+  --mark:linear-gradient(#ffdc89,#ffdc89);
+  background:var(--mark) left top, var(--mark) left top, var(--mark) right top, var(--mark) right top,
+    var(--mark) left bottom, var(--mark) left bottom, var(--mark) right bottom, var(--mark) right bottom;
+  background-size:16px 2px,2px 16px; background-repeat:no-repeat;
+  filter:drop-shadow(0 1px 2px #513219);
+}
+.pc-battle-screen.reduce-battle-motion .environment-weather-overlay--battle > div:not(:first-child) { display:none; }
 @media (max-height:720px) {
   .spirit-app .pc-battle-screen .hud-card { padding:6px 8px; max-height:38%; }
   .spirit-app .pc-battle-screen .sprite-v2 { width:37cqh; height:37cqh; }

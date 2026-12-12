@@ -1,0 +1,15 @@
+.formation-report { margin-top: 24px; border-block: 1px solid #bdcfc5; padding: 16px 0; }
+.formation-heading, .formation-suggestion { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.formation-heading h2 { font-size: 16px; margin: 0; color: #294636; }
+.formation-heading span, .formation-suggestion { font-size: 12px; color: #476759; }
+.formation-types { margin: 15px 0; display: grid; grid-template-columns: repeat(13,minmax(0,1fr)); gap: 4px; }
+.formation-types span {
+  display: flex; align-items: center; justify-content: center; gap: 2px; min-height: 28px;
+  color: #607066; background: #e8ede9; font-size: 12px; border-radius: 4px;
+}
+.formation-types span[data-covered=true] { background: #21674e; color: white; font-weight: 700; }
+.formation-suggestion { margin-top: 10px; min-height: 34px; }
+.formation-suggestion strong { color: #23553d; }
+.formation-suggestion button { display: flex; align-items: center; gap: 5px; padding: 7px 11px; color: #20573b; background: #def2e5; border: 1px solid #9dc2ab; }
+.formation-suggestion button:hover:not(:disabled) { background: #c3e7d2; }
+@media (max-width: 1170px) { .formation-types { grid-template-columns: repeat(auto-fill,minmax(48px,1fr)); } }

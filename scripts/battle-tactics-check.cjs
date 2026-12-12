@@ -5,7 +5,7 @@ const { seededRandom } = require('./helpers/project-harness.cjs');
 async function run() {
   const logs = [];
   const {c,d,loader} = createCombatHarness(seededRandom(703), {
-    functions:['performAction','executeTurn','executeDoubleRound','executeChargeCE'],
+    functions:['performAction','executeTurn','executeDoubleRound','executeChargeCE','canUseCombatMove','getMoveTypeMultiplier'],
     globals:{
       battleRoundLockRef:{current:false},pendingJutsuWinForBountyRef:{current:false},
       showMapToast:()=>{},triggerShinyAnim:async()=>{},handleWin:()=>{},
@@ -33,6 +33,68 @@ async function run() {
     c.battle=value; c.party=value.playerCombatStates; c.partyRef.current=c.party;
     return value;
   };
+  await check('防御仅在真实减伤后产生一次追击，连续防守不能续期',()=>{
+    const b=state(), p=b.playerCombatStates[0], e=b.enemyParty[0];
+    const block=(damage,reduction)=>{
+      rules.applyTacticalGuard(p,b,reduction);
+      return rules.consumeTacticalGuard(p,b,damage,e);
+    };
+    assert.equal(block(1),1);
+    assert.equal(e.volatiles.tacticalOpening,undefined);
+    assert.equal(block(100,.3),70);
+    assert.equal(e.volatiles.tacticalOpening,undefined);
+    assert.equal(block(100),50);
+    assert.equal(rules.consumeTacticalGuard(p,b,100,e),100);
+    b.turnCount++;
+    assert.equal(rules.hasTacticalOpening(e,b,p,p.combatMoves[0]),true);
+    assert.equal(block(100),50);
+    b.turnCount++;
+    assert.equal(rules.hasTacticalOpening(e,b,p,p.combatMoves[0]),false);
+    delete e.volatiles.tacticalOpening;
+    b.isPvP=true;
+    assert.equal(block(100),50);
+    assert.equal(e.volatiles.tacticalOpening,undefined);
+  });
+  await check('自动双打检查免疫、存活、资源与暗月遮蔽，等待手动选人',()=>{
+    const b=state(true), p=b.playerCombatStates[0], [left,right]=b.enemyParty;
+    left.type='GHOST'; left.currentHp=1;
+    p.combatMoves.push({name:'耗尽',t:'FIRE',p:300,pp:0},{name:'咒术',isCursed:true,ceCost:200,t:'FIRE',p:300,pp:5});
+    const choose=()=>rules.chooseAutoAction(b,p,p.currentHp,c.canUseCombatMove,c.getMoveTypeMultiplier);
+    assert.equal(choose().moveIdx,0);
+    assert.equal(choose().enemyIdx,1);
+    b.domainRule='dark_moon';
+    assert.equal(rules.chooseAutoAction(b,p,p.currentHp,c.canUseCombatMove,()=>assert.fail('暗月不应读取属性')).enemyIdx,0);
+    delete b.domainRule;
+    right.currentHp=0;
+    assert.equal(choose().enemyIdx,0);
+    b.pendingDoubleMove=0;
+    assert.equal(choose(),null);
+    delete b.pendingDoubleMove;
+    b.showSwitch=true;
+    assert.equal(choose(),null);
+    b.showSwitch=false; b.isPvP=true;
+    assert.equal(choose(),null);
+  });
+  await check('本体招式跨战继承余量，独立阵容和装备单独恢复，挣扎可以命中幽灵',async()=>{
+    const {prepareCombatMove,spendMovePP,struggleMove}=loader('src/utils/combatRules.js');
+    const {syncMovesFromCombat}=loader('src/utils/contestUtils.js');
+    const move={name:'试验击',maxPp:20,pp:1};
+    const used=prepareCombatMove(move);
+    assert.equal(used.pp,1);
+    spendMovePP(used);
+    const [saved]=syncMovesFromCombat([move],[{...move,isExtra:true},used]);
+    assert.equal(prepareCombatMove(saved).pp,0);
+    assert.equal(prepareCombatMove(saved,true).pp,20);
+    assert.equal(prepareCombatMove({...saved,isExtra:true}).pp,20);
+    assert.equal(prepareCombatMove({...saved,pp:99}).pp,20);
+    const b=state(), p=b.playerCombatStates[0], e=b.enemyParty[0];
+    e.type='GHOST';
+    const hp=e.currentHp;
+    assert.equal(c.getMoveTypeMultiplier(struggleMove(),e,b),1);
+    await c.performAction(p,e,struggleMove(),'player',b);
+    assert.ok(e.currentHp<hp);
+    assert.ok(p.currentHp<d.getStatsRaw(p).maxHp);
+  });
   await check('固定忍术准备、等级段位门槛与无效旧档回退',()=>{
     const p=pet('p'); p.type='FIRE';
     const ninja={examsCompleted:99,jutsuMastery:{}};
@@ -83,7 +145,54 @@ async function run() {
     try {
       await c.performAction(p,e,p.combatMoves[0],'player',b);
       assert.equal(e.currentHp,hp);assert.ok(e.volatiles.tacticalOpening);assert.equal(impact.damage,0);assert.equal(impact.opening,false);
+      assert.equal(b._worldBossDmgDealt || 0,0);
+      assert.ok(logs.includes('造成 0 伤害'));
     } finally {[c.checkMirrorCloneReflect,c.setBattleImpact]=originals;}
+  });
+  await check('反击击倒时战报、飘字、首领积分和吸血只认实际扣血',async()=>{
+    const b=state(),p=b.playerCombatStates[0],e=b.enemyParty[0];
+    p.currentHp-=100; e.currentHp=4;
+    const before=p.currentHp, original=c.setBattleImpact;
+    let impact;
+    c.setBattleImpact=event=>{impact=event;};
+    try {
+      rules.applyTacticalGuard(p,b);
+      rules.consumeTacticalGuard(p,b,100,e);
+      b.turnCount++;
+      await c.performAction(p,e,{...p.combatMoves[0],p:180,effect:{type:'DRAIN',val:.5}},'player',b);
+      assert.equal(e.currentHp,0);
+      assert.equal(impact.damage,4);assert.equal(impact.counter,true);
+      assert.ok(logs.some(log=>log.startsWith('造成 4 伤害')));
+      assert.ok(logs.some(log=>log.includes('防守反击')));
+      assert.equal(b._worldBossDmgDealt,4);assert.equal(p.currentHp,before+2);
+    } finally {c.setBattleImpact=original;}
+  });
+  await check('活捕战的追加命中保留1点生命且只结算一次',async()=>{
+    const b=state(),p=b.playerCombatStates[0],e=b.enemyParty[0];
+    const before=[c.applyExtendedSectPreDamage,c.handleWinRef.current];
+    let wins=0;
+    b.battleObjective='capture_alive';e.currentHp=25;
+    c.applyExtendedSectPreDamage=()=>20;
+    c.handleWinRef.current=()=>{wins++;};
+    try {
+      await c.performAction(p,e,{...p.combatMoves[0],effect:{multiHit:4}},'player',b);
+      assert.equal(e.currentHp,1);assert.equal(e._capturedAlive,true);
+      assert.equal(b._worldBossDmgDealt,24);assert.equal(wins,1);
+      assert.equal(logs.filter(msg=>msg.startsWith('追加第')).length,1);
+    } finally {[c.applyExtendedSectPreDamage,c.handleWinRef.current]=before;}
+  });
+  await check('首领收集加成在装备结算后保留，只对指定首领生效且最多45%',async()=>{
+    const before=[c.applyExtendedSectPreDamage,c.narutoState];
+    c.applyExtendedSectPreDamage=()=>100;
+    try {
+      for(const [id,count,expected] of [['other',9,100],['kurama',2,110],['kurama',10,145]]) {
+        const b=state(),p=b.playerCombatStates[0],e=b.enemyParty[0];
+        b.type='world_boss';b.worldBoss={id};c.narutoState={bijuuCollected:Array.from({length:count},(_,i)=>i)};
+        const hp=e.currentHp;
+        await c.performAction(p,e,p.combatMoves[0],'player',b);
+        assert.equal(hp-e.currentHp,expected);
+      }
+    } finally {[c.applyExtendedSectPreDamage,c.narutoState]=before;}
   });
   await check('全集中占行动并准备两次斩技；受控不消耗准备次数',async()=>{
     const b=state(),p=b.playerCombatStates[0],e=b.enemyParty[0];
@@ -144,8 +253,23 @@ async function run() {
   });
   await check('敌方意图固定且读取真实技能PP对象',()=>{
     const b=state(),enemy=b.enemyParty[0],targets=[{unit:b.playerCombatStates[0],idx:0}];
+    b._enemySpecialActionCooldown=1;
     const first=c.getPlannedEnemyAction(b,enemy,targets);
+    assert.equal(first.move,enemy.combatMoves[0]);
+    loader('src/utils/combatRules.js').spendMovePP(first.move);
+    assert.equal(enemy.combatMoves[0].pp,19);
     assert.equal(c.getPlannedEnemyAction(b,enemy,targets).move,first.move);
+  });
+  await check('特殊指令预告保持目标和消耗，不污染普通技能或下一次预览',()=>{
+    const b=state(true), enemy=b.enemyParty[0];
+    const targets=b.playerCombatStates.map((unit,idx)=>({unit,idx}));
+    b.enemyPlansTurn=b.turnCount;
+    b.enemyPlans={0:{uid:enemy.uid,moveIndex:-1,move:{id:'vow_speed',isBattleCommand:true,ceCost:30},targetIdx:1}};
+    const preview=c.getPlannedEnemyAction(b,enemy,targets);
+    preview.move.ceCost=0;
+    const action=c.getPlannedEnemyAction(b,enemy,targets);
+    assert.equal(action.targetIdx,1);assert.equal(action.move.id,'vow_speed');
+    assert.equal(action.move.ceCost,30);assert.equal(enemy.combatMoves[0].pp,20);
   });
   await check('防御先于濒死保护，超额重击仍只留下1HP',async()=>{
     const b=state(),p=b.playerCombatStates[0],e=b.enemyParty[0];

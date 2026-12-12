@@ -98,11 +98,49 @@ export function applyTacticalGuard(unit, battle, reduction = BATTLE_TACTICS.guar
   unit.volatiles = {...unit.volatiles,tacticalGuard:{reduction,expiresAt:(battle.turnCount || 0)+1}};
 }
 
-export function consumeTacticalGuard(unit, battle, damage) {
+export function consumeTacticalGuard(unit, battle, damage, attacker) {
   const guard = unit?.volatiles?.tacticalGuard;
   if (!guard || guard.expiresAt <= (battle.turnCount || 0) || damage <= 0) return damage;
   delete unit.volatiles.tacticalGuard;
-  return Math.max(1,Math.floor(damage*(1-guard.reduction)));
+  const reduced = Math.max(1,Math.floor(damage*(1-guard.reduction)));
+  if (attacker && !battle.isPvP && reduced < damage && guard.reduction === BATTLE_TACTICS.guardReduction) {
+    // Shares the existing opening slot: neither refresh nor stack repeated guards.
+    const turn = battle.turnCount || 0;
+    const previous = attacker.volatiles?.tacticalOpening;
+    if (!previous || previous.expiresAt <= turn) {
+      attacker.volatiles = { ...attacker.volatiles, tacticalOpening: {
+        family: 'counter', ownerUid: unit.uid, expiresAt: turn + BATTLE_TACTICS.openingDuration,
+      } };
+    }
+  }
+  return reduced;
+}
+
+export function chooseAutoAction(battle, player, maxHp, canUse, multiplier) {
+  const targets = (battle.isDouble ? battle.enemyActiveIdxs || [] : [battle.enemyActiveIdx])
+    .filter(i => battle.enemyParty?.[i]?.currentHp > 0);
+  if (!targets.length || battle.isPvP || battle.pendingDoubleMove !== undefined || battle.showSwitch) return null;
+  const moves = player?.combatMoves || [];
+  let choice = null;
+  let best = -Infinity;
+  const sameType = new Set([player?.type, player?.secondaryType, player?.type2].filter(Boolean));
+  moves.forEach((move, moveIdx) => {
+    if (!canUse(battle, player, move, 'player')) return;
+    for (const enemyIdx of targets) {
+      const enemy = battle.enemyParty[enemyIdx];
+      const mod = battle.domainRule === 'dark_moon' ? 1 : multiplier(move, enemy, battle);
+      const accuracy = Math.min(1, (move.acc || 100) / 100);
+      const opening = hasTacticalOpening(enemy, battle, player, move) ? 1 + BATTLE_TACTICS.openingBonus : 1;
+      let score = move.p > 0 ? move.p * mod * (sameType.has(move.t) ? 1.5 : 1) * accuracy * opening : 1;
+      if (move.effect?.healPercent && player.currentHp < maxHp * 0.35) score = Math.max(200, score);
+      if (score > best || (score === best && enemy.currentHp < battle.enemyParty[choice.enemyIdx].currentHp)) {
+        best = score;
+        choice = { moveIdx, enemyIdx };
+      }
+    }
+  });
+  // The round resolver supplies Struggle only when every move is exhausted.
+  return choice || { moveIdx: 0, enemyIdx: targets[0] };
 }
 
 export function applyBattleCharge(battle, unit, side, ceAmount, chakraAmount) {

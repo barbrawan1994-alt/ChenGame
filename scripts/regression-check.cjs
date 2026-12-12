@@ -638,7 +638,7 @@ check('战斗招式按钮接入统一预测并暴露可访问提示', () => {
   const app = readGameplaySource();
   const battleScreen = fs.readFileSync(path.join(root, 'src/components/screens/BattleScreen.js'), 'utf8');
   const enhancements = fs.readFileSync(path.join(root, 'src/engines/BattleEnhancements.js'), 'utf8');
-  const forecastStart = battleScreen.indexOf('const forecast = buildMoveForecast({');
+  const forecastStart = battleScreen.indexOf('buildMoveForecast({');
   const previewStart = battleScreen.lastIndexOf('const selectedPreviewEnemyIdx = isDoubleBattle', forecastStart);
   const forecastBranch = battleScreen.slice(previewStart, forecastStart + 1400);
   const buttonStart = enhancements.indexOf('export const EnhancedMoveButton');
@@ -648,6 +648,7 @@ check('战斗招式按钮接入统一预测并暴露可访问提示', () => {
   assert.match(battleScreen, /import\s*\{\s*buildMoveForecast\s*\}\s*from\s*['"]\.\.\/\.\.\/utils\/moveForecast['"]/);
   assert.ok(forecastStart >= 0);
   assert.ok(previewStart >= 0 && previewStart < forecastStart);
+  assert.match(forecastBranch, /isDarkMoon && movePower > 0 \? \{label: '属性未知'\} : buildMoveForecast/);
   assert.ok(forecastBranch.includes('battle.enemyParty?.[battle.targetIdx]?.currentHp > 0'));
   assert.ok(forecastBranch.includes('battle.enemyActiveIdxs?.find(idx => battle.enemyParty?.[idx]?.currentHp > 0)'));
   assert.ok(forecastBranch.includes(': battle.enemyActiveIdx;'));

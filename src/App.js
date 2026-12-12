@@ -4,7 +4,8 @@ import { executeTurn as executeKingdomTurn } from './data/kingdomWar';
 const CombatMetricsScreen = lazyScreen(() => import(/* webpackChunkName: "combat-metrics" */ './components/screens/CombatMetricsScreen'));
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 import { flushSync } from 'react-dom';
-import { Sparkles, Shield, Swords } from 'lucide-react';
+import { Sparkles, Shield, Swords, Route, HeartPulse, Users, Pill, Cherry, ChevronUp, ChevronDown, Crown, Archive, X } from 'lucide-react';
+import { findFieldRoute } from './utils/expedition';
 import _ from 'lodash';
 
 import { shouldForestVineBlock, shouldGravitySkip, calcFireHeatPPExtra, applyStarShieldDamage, calcResidualStatusDamage, processDomainTurnStart, processBossMechanicsTurnEnd, getBossRageMult, getMirrorLakeMove, queueMirrorEcho, processWindTowerFollowUp, isDarkMoonHidden, canDarkMoonScout, applyMirrorEchoRecoil, applyParasiteHealRedirect, checkMirrorCloneReflect } from './utils/pveBattleRules';
@@ -34,7 +35,7 @@ import { getInfinityDamageMultiplier, applyInfinityHealingShield, applyInfinityH
 import { buildSkillTmCatalog, buildMoveFromTm } from './utils/skillTms';
 import { countOwnedAccessory } from './utils/shopRules';
 import { backupGameSave, readGameSave, removeGameSave, writeGameSave } from './utils/saveStorage';
-import { getDomainDamageMultiplier, getEffectiveChakraCost, getQueuedDoubleMoveResourceCost, getRegeneratedBattleResource, getUnlockedBattleResourceMax, spendMovePP } from './utils/combatRules';
+import { getDomainDamageMultiplier, getEffectiveChakraCost, getQueuedDoubleMoveResourceCost, getRegeneratedBattleResource, getUnlockedBattleResourceMax, prepareCombatMove, spendMovePP, struggleMove } from './utils/combatRules';
 import {
   advancePendingLearnMove,
   evolutionConditionMatches,
@@ -117,7 +118,10 @@ import { resolveMineDig, resolveMineExchange } from './data/mine';
 import TrainingScreen from './components/screens/TrainingScreen';
 import WheelScreen from './components/screens/WheelScreen';
 import HomeMenu from './components/HomeMenu';
+import MapCommandDock from './components/MapCommandDock';
 import { RACE_CONFIG, getMedianSpeed, resolveRaceContest, getRaceReward } from './data/raceBalance';
+import { normalizeDailyChallenge, scoreDailyWin, dailyReward, getAvailableDailyChallengeTypes } from './utils/dailyChallenge';
+import { chooseAutoAction } from './utils/battleTactics';
 import ACHIEVEMENTS, { ACH_CATEGORY, ACH_RARITY, DEFAULT_ACH_STATS, normalizeUnlockedAchievementIds, normalizeAchievementTitles, normalizeCurrentAchievementTitle } from './data/achievements';
 import { generateSprite } from './SpriteGenerator';
 import { getSpriteUrl, getSpriteFallbackUrls, TRAINER_SPRITES, NPC_SPRITES, getNpcSprite } from './SpriteMap';
@@ -142,6 +146,8 @@ import { GENERAL_BIOS } from './data/generalBios';
 import { HISTORICAL_BATTLES } from './data/historicalBattles';
 import { getBondLevel, PARTNER_COMBOS, getPartnerComboKey, SAME_TYPE_COMBO, DEFAULT_COMBO, BOND_PER_TURN, BOND_PER_KO, CAFE_BUILDING, getCafeLevel, CAFE_DRINKS, DEFAULT_CAFE_STATE, DRINK_LOOT_TABLES, DRINK_MIN_WORKER_STATS, calcBrewTimeMs } from './data/lycoris';
 import { CHAKRA_CONFIG, BIJUU_TRANSFORM_COST_PCT, CHAKRA_NATURE_MAP, getNinjaRank, getUnlockedJutsuRanks, JUTSU_DB, getJutsuByNature, BIJUU_LIST, FOREST_EVENTS, EXAM_FINALS_BRACKETS, DEFAULT_NARUTO_STATE, NARUTO_STORY_CHAPTERS, getJutsuMasteryBonus, calcChakraAffinity, grantJutsuMasteryReward, resolveNarutoStoryStageClear, getNextBijuuReward, normalizeNarutoExamProgress } from './data/naruto';
+
+const POKEDEX_BY_ID = new Map(POKEDEX.map(pet => [pet.id, pet]));
 
 /** 名将奖励型加成展示：领地为固定点数，其余为百分比（与 generals.js 注释一致） */
 
@@ -1528,6 +1534,8 @@ const [fusionParent, setFusionParent] = useState(null); // 融合父本
     y: Number.isFinite(Number(pos?.y)) ? Math.max(0, Math.min(GRID_H - 1, Math.floor(Number(pos.y)))) : 0,
   });
   const [playerPos, setPlayerPos] = useState(() => sanitizeSavedPlayerPos(savedData.savedPlayerPos));
+  const [routeMode, setRouteMode] = useState(null);
+  useEffect(() => { setRouteMode(null); }, [currentMapId]);
   const [playerFacing, setPlayerFacing] = useState(['up', 'down', 'left', 'right'].includes(savedData.savedPlayerFacing) ? savedData.savedPlayerFacing : 'down');
   const mapMoveLockRef = useRef(false);
   const postBattleSafeStepsRef = useRef(0);
@@ -1591,6 +1599,8 @@ const [showAvatarSelector, setShowAvatarSelector] = useState(false);
   ]);
    const [messageBox, setMessageBox] = useState(null); 
    const [mapToast, setMapToast] = useState(null);
+   const [commandMenuOpen, setCommandMenuOpen] = useState(false);
+   useEffect(() => { if (view !== 'grid_map') setCommandMenuOpen(false); }, [view]);
    const mapToastTimer = useRef(null);
    useEffect(() => () => { if (mapToastTimer.current) clearTimeout(mapToastTimer.current); }, []);
    const showMapToast = (icon, title, desc, duration = 2500, opts) => {
@@ -1602,6 +1612,7 @@ const [showAvatarSelector, setShowAvatarSelector] = useState(false);
   // ✨ 新增：全局键盘监听 (空格键关闭弹窗/返回)
   useEffect(() => {
     const handleGlobalKeyDown = (e) => {
+      if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
       // 空格键关闭弹窗 / 推进对话
       if (e.code === 'Space') {
         // 1. 如果当前有自定义弹窗，关闭它
@@ -1626,7 +1637,6 @@ const [showAvatarSelector, setShowAvatarSelector] = useState(false);
             return;
         }
 
-        if (view === 'grid_map') { e.preventDefault(); }
       }
     };
 
@@ -1812,63 +1822,6 @@ const [infinityState, setInfinityState] = useState(() => {
   const [catchInspectPet, setCatchInspectPet] = useState(null);
   const [bagItemSort, setBagItemSort] = useState('count');
   const [autoSaveIntervalMin, setAutoSaveIntervalMin] = useState([1, 2, 3, 5, 10].includes(Number(savedData.autoSaveIntervalMin)) ? Number(savedData.autoSaveIntervalMin) : 1);
-  useEffect(() => {
-    if (!autoBattle || !battle || battle.isPvP) return;
-    if (battle.showSwitch && !battle.isDouble) {
-      const active = battle.playerCombatStates?.[battle.activeIdx];
-      if (!active || active.currentHp > 0) return;
-      const replacementIdx = (battle.playerCombatStates || []).findIndex((pet, index) => (
-        index !== battle.activeIdx && pet && pet.currentHp > 0
-      ));
-      if (replacementIdx < 0) return;
-      const timer = setTimeout(() => switchPokemon(replacementIdx), 250);
-      return () => clearTimeout(timer);
-    }
-    const isInputPhase = battle.phase === 'input' || battle.phase === 'double_input_2';
-    if (!isInputPhase) return;
-    const b = battle;
-    const _dSlot = b.phase === 'double_input_2' ? 1 : 0;
-    const targetIdx = b.isDouble ? (b.activeIdxs?.[_dSlot] ?? b.activeIdx) : b.activeIdx;
-    const player = b.playerCombatStates?.[targetIdx];
-    if (!player) return;
-    // 双打时选择血最低的敌人作为目标
-    let enemyIdx = b.isDouble ? (b.enemyActiveIdxs?.[0] ?? b.enemyActiveIdx) : b.enemyActiveIdx;
-    if (b.isDouble && b.enemyActiveIdxs?.length > 1) {
-      const e0 = b.enemyParty?.[b.enemyActiveIdxs[0]];
-      const e1 = b.enemyParty?.[b.enemyActiveIdxs[1]];
-      if (e0 && e1 && e0.currentHp > 0 && e1.currentHp > 0) {
-        enemyIdx = e1.currentHp < e0.currentHp ? b.enemyActiveIdxs[1] : b.enemyActiveIdxs[0];
-      }
-    }
-    const enemy = b.enemyParty?.[enemyIdx];
-    if (!enemy) return;
-    const moves = player.combatMoves || [];
-    const playerStats = getStats(party[targetIdx] || player);
-    const hpPercent = player.currentHp / Math.max(1, playerStats.maxHp);
-    let bestIdx = -1, bestScore = -Infinity;
-    moves.forEach((m, i) => {
-      if (!canUseCombatMove(b, player, m, 'player')) return;
-      let score = m.p || 0;
-      if (hpPercent < 0.35 && m.effect?.healPercent) {
-        score = 200;
-      } else if (m.p > 0) {
-        let typeMod = getTypeMod(m.t, enemy.type, b);
-        const enemyType2 = enemy.secondaryType || enemy.type2;
-        if (enemyType2 && enemyType2 !== enemy.type) typeMod *= getTypeMod(m.t, enemyType2, b);
-        if (typeMod === 0) return;
-        score *= typeMod;
-        const playerType2 = player.secondaryType || player.type2;
-        if (m.t === player.type || m.t === playerType2) score *= 1.5;
-      } else {
-        score = 1;
-      }
-      if (score > bestScore) { bestScore = score; bestIdx = i; }
-    });
-    if (bestIdx < 0) { bestIdx = 0; }
-    if (b.isDouble) setBattle(prev => prev ? { ...prev, targetIdx: enemyIdx } : prev);
-    const timer = setTimeout(() => b.isDouble ? executeDoubleTurn(bestIdx, enemyIdx, 'auto') : executeTurn(bestIdx, 'auto'), 250);
-    return () => clearTimeout(timer);
-  }, [autoBattle, battle?.phase, battle?.showSwitch, battle?.activeIdx, battle?.enemyActiveIdx, battle?.doubleSlot, battle?.isDouble, battle?.turnCount]); // eslint-disable-line
 
   const battleResultHandledRef = useRef(false);
   const kingdomWarRef = useRef(kingdomWar);
@@ -2238,6 +2191,7 @@ const [viewStatPet, setViewStatPet] = useState(null);
   const [bagTab, setBagTab] = useState('balls');
   const [bagSearch, setBagSearch] = useState('');
   const [bagCategory, setBagCategory] = useState('全部');
+  useEffect(() => { setBagCategory('全部'); setBagSearch(''); }, [bagTab]);
   const [pvpMode, setPvpMode] = useState(false); 
   const [pvpCodeInput, setPvpCodeInput] = useState('');
   const [activeContest, setActiveContest] = useState(null);
@@ -3113,7 +3067,7 @@ const [viewStatPet, setViewStatPet] = useState(null);
     const targetList = normalizeCombatTargets(targets, battleState?.activeIdx);
     const moves = (enemyUnit?.combatMoves || enemyUnit?.moves || []).filter(m => canUseCombatMove(battleState, enemyUnit, m, 'enemy'));
     if (!enemyUnit || targetList.length === 0 || moves.length === 0) {
-      return { move: { name: '挣扎', p: 20, t: 'NORMAL', cat: 'physical', acc: 100, pp: 99, maxPP: 99, effect: { recoil: 0.25 } }, targetIdx: targetList[0]?.idx };
+      return { move: struggleMove(), targetIdx: targetList[0]?.idx };
     }
     const scored = [];
     for (const move of moves) {
@@ -3123,7 +3077,7 @@ const [viewStatPet, setViewStatPet] = useState(null);
       }
     }
     if (scored.length === 0) {
-      return { move: { name: '挣扎', p: 20, t: 'NORMAL', cat: 'physical', acc: 100, pp: 99, maxPP: 99, effect: { recoil: 0.25 } }, targetIdx: targetList[0]?.idx };
+      return { move: struggleMove(), targetIdx: targetList[0]?.idx };
     }
     scored.sort((a, b) => b.score - a.score);
     if (opts.isHardBattle) {
@@ -5962,16 +5916,29 @@ const RadarChart = ({ stats, color = '#2196F3', size = 140, textColor = "rgba(25
   // ==========================================
   const getLocalDateStr = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 
+  const [challengeDate, setChallengeDate] = useState(() => getLocalDateStr());
   useEffect(() => {
-    if (party.length === 0) return;
+    const updateDate = () => setChallengeDate(getLocalDateStr());
+    const midnight = new Date();
+    midnight.setHours(24, 0, 0, 0);
+    const timer = setTimeout(updateDate, Math.max(100, midnight.getTime() - Date.now() + 50));
+    window.addEventListener('focus', updateDate);
+    return () => { clearTimeout(timer); window.removeEventListener('focus', updateDate); };
+  }, [challengeDate]);
+  useEffect(() => {
     const today = getLocalDateStr();
-    if (dailyChallenge && dailyChallenge.date === today) return;
-    const types = ['FIRE', 'WATER', 'GRASS', 'ELECTRIC', 'FIGHT', 'PSYCHIC', 'DARK', 'DRAGON', 'ICE', 'FAIRY', 'WIND', 'LIGHT', 'COSMIC', 'SOUND', 'TIME', 'CHAOS', 'NORMAL', 'POISON', 'GROUND', 'FLYING', 'BUG', 'ROCK', 'GHOST', 'STEEL'];
-    const challengeType = types[Math.floor(Math.random() * types.length)];
-    const typeName = TYPES[challengeType]?.name || challengeType;
-    setDailyChallenge({ date: today, type: challengeType, typeName, wins: 0, target: 3, completed: false });
-    showMapToast('⚡', '每日挑战', `今日挑战：使用${typeName}系精灵赢得3场战斗！`, 3000);
-  }, [party.length, dailyChallenge?.date]); // eslint-disable-line
+    const nextChallenge = normalizeDailyChallenge(party, dailyChallenge, today);
+    if (!nextChallenge) return;
+    const isNewDay = !dailyChallenge || dailyChallenge.date !== today;
+    const migratedType = dailyChallenge?.date === today && dailyChallenge.type !== nextChallenge.type;
+    if (dailyChallenge?.version === 2 && !isNewDay) return;
+    setDailyChallenge(nextChallenge);
+    if (isNewDay) {
+      showMapToast('⚡', '每日挑战', `今日挑战：使用${nextChallenge.typeName}系精灵赢得${nextChallenge.target}场战斗！`, 3000);
+    } else if (migratedType) {
+      showMapToast('⚡', '每日挑战已调整', `旧任务超出当前队伍可用属性，今日改为${nextChallenge.typeName}系挑战。`, 3500);
+    }
+  }, [party, challengeDate, dailyChallenge?.date, dailyChallenge?.type, dailyChallenge?.version]);
 
   const resetGangDailyCounts = () => {
     const today = getLocalDateStr();
@@ -11197,7 +11164,8 @@ const useGrowthItem = (petIndex, itemId) => {
 
       // 精灵中心 (Tile 8)
       if (tileType === 8) {
-        const injuredCount = party.filter(p => p.currentHp < getStats(p).maxHp || p.status || (p.moves||[]).some(m => m.pp < (m.maxPP||15))).length;
+        setRouteMode(mode => mode === 'heal' ? null : mode);
+        const injuredCount = party.filter(p => p.currentHp < getStats(p).maxHp || p.status || p.fatigue || (p.moves||[]).some(m => m.pp < (m.maxPP || m.maxPp || 15))).length;
         setParty(prev => prev.map(p => ({
             ...p, 
             currentHp: getStats(p).maxHp, 
@@ -11283,7 +11251,12 @@ const useGrowthItem = (petIndex, itemId) => {
   }, [playerPos, mapGrid, currentMapId, mapProgress, badges, inventory, storyProgress, storyStep, kingdomWar, party]);
 
 
-  const mapInputBlocked = view !== 'grid_map' || shopMode || pcMode || isDialogVisible ||
+  const handleExitAndSave = () => {
+    persistSave(true);
+    setView('world_map');
+  };
+
+  const mapInputBlocked = view !== 'grid_map' || commandMenuOpen || shopMode || pcMode || isDialogVisible ||
     fusionMode || teamMode || activityModal || merchantItems || activityCenter || pvpMode ||
     ecoPanelOpen || fusionHubOpen || confirmModal || viewStatPet || equipModalOpen ||
     gymEntryModal || ecoCrisisModal || ecoBranchModal || ecoRouteModal || nonCombatModal ||
@@ -11332,11 +11305,25 @@ const useGrowthItem = (petIndex, itemId) => {
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.defaultPrevented || e.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey &&
+          !confirmModal && !viewStatPet && !petPicker && !messageBox && !equipModalOpen && !fruitPickModal && !showKeyHelp) {
+        if (view === 'grid_map' && teamMode) setTeamMode(false);
+        else if (view === 'bag') {
+          if (selectedBagItem) setSelectedBagItem(null);
+          else if (bagSearch || bagCategory !== '全部') { setBagSearch(''); setBagCategory('全部'); }
+          else setView(safeBack());
+        } else return;
+        e.preventDefault();
+        return;
+      }
+      if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      if (mapInputBlocked) return;
+      const shortcut = { '/': () => setCommandMenuOpen(true), b: () => setView('bag'), t: () => setTeamMode(true), m: () => { handleExitAndSave(); setMapTab('maps'); } }[e.key.toLowerCase()];
+      if (shortcut) { e.preventDefault(); if (!e.repeat) shortcut(); return; }
       if (e.key === ' ' && e.target?.closest?.('button, [role="button"]')) return;
       const actions = { ArrowUp: 'up', w: 'up', ArrowDown: 'down', s: 'down', ArrowLeft: 'left', a: 'left', ArrowRight: 'right', d: 'right', ' ': 'interact' };
       const action = actions[e.key] || actions[e.key.toLowerCase()];
-      if (!action || mapInputBlocked) return;
+      if (!action || (action === 'interact' && e.repeat)) return;
       e.preventDefault();
       performMapAction(action);
     };
@@ -12454,10 +12441,9 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
             return null;
         }).filter(Boolean);
         
-        let combatMoves = [...(p.moves || []).filter(move => !move.isUltraFinisher), ...equipMoves].map(m => ({
-            ...m,
-            pp: m.maxPP || m.maxPp || m.pp || 5
-        }));
+        const refill = isEnemy || actualType === 'arena' || actualType === 'pvp' || playerPartyForBattle === scopedPlayerParty;
+        let combatMoves = [...(p.moves || []).filter(move => !move.isUltraFinisher), ...equipMoves]
+          .map(move => prepareCombatMove(move, refill));
         if (combatMoves.length === 0) {
           combatMoves = [{ name: '撞击', p: 40, pp: 35, maxPP: 35, t: p.type || 'NORMAL', acc: 100 }];
         }
@@ -12851,7 +12837,7 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
             if (battlePlayerParty[activeIdx]?.trait === 'intimidate') {
                 addLog(`${battlePlayerParty[activeIdx].name} 的 [威吓] 降低了对手的攻击！`);
             }
-            if ((badges?.length || 0) === 0) {
+            if ((badges?.length || 0) === 0 && !achStats.battlesWon && isPveBattle && extraBattleData.domainRule !== 'dark_moon') {
               showMapToast('💡', '战术提示', '注意利用属性克制获得1.5x伤害加成！', 3000);
             }
             if (extraBattleData.battleObjective) {
@@ -13004,7 +12990,7 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
       const act1 = actions.p1;
       const act2 = actions.p2;
 
-      const pvpStruggleMove = { name: '挣扎', p: 20, t: 'NORMAL', cat: 'physical', acc: 100, pp: 99, maxPP: 99, effect: { recoil: 0.25 } };
+      const pvpStruggleMove = struggleMove();
       const getCurrentPvPCombatants = (source) => {
           const attackerIdx = source === 'player' ? state.activeIdx : state.enemyActiveIdx;
           const defenderIdx = source === 'player' ? state.enemyActiveIdx : state.activeIdx;
@@ -13364,7 +13350,7 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
     if (!unit || unit.currentHp<=0) return;
     const chosen = getBattleCommand(moveIdx) || unit.combatMoves?.[moveIdx];
     const exhausted = !(unit.combatMoves || []).some(move=>canUseCombatMove(battle,unit,move));
-    const move = chosen?.isBattleCommand || !exhausted ? chosen : {name:'挣扎',p:20,t:'NORMAL',cat:'physical',acc:100,pp:99,effect:{recoil:0.25}};
+    const move = chosen?.isBattleCommand || !exhausted ? chosen : struggleMove();
     if (!move || !canUseCombatMove(battle,unit,move)) return;
     combatMetrics.command(commandSource);
     battleRoundLockRef.current = true;
@@ -13430,20 +13416,10 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
 
     let move = getBattleCommand(moveIdx) || p.combatMoves?.[moveIdx];
     if (move?.isBattleCommand && !canUseCombatMove(battle,p,move)) return;
-    const normalMovesD = (p.combatMoves || []).filter(m => !m.isCursed && !m.isJutsu && !m.isMartialArt);
-    const allNormalPPZeroD = normalMovesD.length === 0 || normalMovesD.every(m => m.pp <= 0);
     const sharedCEForDouble = getBattleResourceValue(battle, p, 'player', 'ce');
     const sharedChakraForDouble = getBattleResourceValue(battle, p, 'player', 'chakra');
-    const cursedMovesD = (p.combatMoves || []).filter(m => m.isCursed);
-    const allCursedUnusableD = cursedMovesD.length === 0 || cursedMovesD.every(m => !canUseCombatMove(battle, p, m, 'player'));
-    const jutsuMovesD = (p.combatMoves || []).filter(m => m.isJutsu);
-    const allJutsuUnusableD = jutsuMovesD.length === 0 || jutsuMovesD.every(m => !canUseCombatMove(battle, p, m, 'player'));
-    const martialMovesD = (p.combatMoves || []).filter(m => m.isMartialArt);
-    const allMartialUnusableD = martialMovesD.length === 0 || martialMovesD.every(m => !canUseCombatMove(battle, p, m, 'player'));
-    const allMovesExhaustedD = !move?.isBattleCommand && allNormalPPZeroD && allCursedUnusableD && allJutsuUnusableD && allMartialUnusableD;
-    if (!move && !allMovesExhaustedD) return;
-    let useStruggleD = false;
-    if (allMovesExhaustedD) useStruggleD = true;
+    const useStruggleD = !move?.isBattleCommand && !(p.combatMoves || []).some(m => canUseCombatMove(battle, p, m));
+    if (!move && !useStruggleD) return;
     if (move?.isCursed && !useStruggleD && (p.cursedCooldowns?.[move.id || move.name] || 0) > 0) {
       showMapToast('❌', '冷却中', `${move.name} 还需 ${p.cursedCooldowns[move.id || move.name]} 回合冷却`, 1500); return;
     }
@@ -13473,14 +13449,12 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
       }
       showMapToast('❌', '提示', `${move.name} 暂时无法使用`, 1500); return;
     }
-    if (useStruggleD || (!move?.isCursed && !move?.isJutsu && move?.pp <= 0)) {
-      move = { name: '挣扎', p: 20, t: 'NORMAL', cat: 'physical', acc: 100, pp: 99, effect: { recoil: 0.25 } };
-    } else if (!move) return;
+    if (!useStruggleD && !canUseCombatMove(battle, p, move)) return;
 
     const resolvedTarget = targetEnemyIdx !== undefined ? targetEnemyIdx : (battle.enemyActiveIdxs?.[currentSlot] ?? battle.enemyActiveIdxs?.[0]);
 
     const newActions = [...(battle.doubleActions || [])];
-    newActions[currentSlot] = { moveIdx, activeIdx: currentActiveIdx, targetEnemyIdx: resolvedTarget, commandSource };
+    newActions[currentSlot] = { moveIdx, activeIdx: currentActiveIdx, targetEnemyIdx: resolvedTarget, commandSource, struggle: useStruggleD };
 
     if (currentSlot === 0 && battle.activeIdxs?.length > 1) {
       const secondIdx = battle.activeIdxs[1];
@@ -13565,17 +13539,9 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
         pet.chakra = Math.min(pet.maxChakra || 0, poolChk);
         pet.cursedEnergy = Math.min(pet.maxCE || 0, poolCE);
         let move = getBattleCommand(action.moveIdx) || (pet.combatMoves || [])[action.moveIdx];
-        const normD = (pet.combatMoves || []).filter(m => !m.isCursed && !m.isJutsu && !m.isMartialArt);
-        const allNormEmptyD = normD.length === 0 || normD.every(m => m.pp <= 0);
-        const curseD = (pet.combatMoves || []).filter(m => m.isCursed);
-        const allCurseBadD = curseD.length === 0 || curseD.every(m => !canUseCombatMove(tempBattle, pet, m, 'player'));
-        const jutsuD = (pet.combatMoves || []).filter(m => m.isJutsu);
-        const allJutsuBadD = jutsuD.length === 0 || jutsuD.every(m => !canUseCombatMove(tempBattle, pet, m, 'player'));
-        const martD = (pet.combatMoves || []).filter(m => m.isMartialArt);
-        const allMartBadD = martD.length === 0 || martD.every(m => !canUseCombatMove(tempBattle, pet, m, 'player'));
-        const allExD = !move?.isBattleCommand && allNormEmptyD && allCurseBadD && allJutsuBadD && allMartBadD;
-        if (allExD || (!move?.isCursed && !move?.isJutsu && move?.pp <= 0)) {
-          move = { name: '挣扎', p: 20, t: 'NORMAL', cat: 'physical', acc: 100, pp: 99, maxPP: 99, effect: { recoil: 0.25 } };
+        const exhausted = !move?.isBattleCommand && !(pet.combatMoves || []).some(m => canUseCombatMove(tempBattle, pet, m));
+        if (action.struggle || exhausted) {
+          move = struggleMove();
         }
         if (!move) return;
         const spd = applyDoubleDomainSpeed(getStats(pet, pet.stages, pet.status).spd, true);
@@ -16183,11 +16149,7 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
 
         rawDmg = Math.min(rawDmg, 99999);
         if (!Number.isFinite(rawDmg) || rawDmg < 0) rawDmg = 1;
-        dmg = Math.floor(rawDmg);
-        if (!isImmune && !isDodged && !(move.isMartialArt && move.p === 0)) {
-        dmg = Math.max(1, dmg); 
-        }
-        if (dmg > 0 && source === 'player' && battleState?.type === 'world_boss') {
+        if (rawDmg > 0 && source === 'player' && battleState?.type === 'world_boss') {
           const wb = battleState.worldBoss;
           const bid = String(wb?.id || '').toLowerCase();
           const bname = wb?.name || '';
@@ -16196,7 +16158,7 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
             const bijuuCount = (narutoState?.bijuuCollected || []).length;
             if (bijuuCount > 0) {
               const kuramaMult = Math.min(1.45, 1 + 0.05 * bijuuCount);
-              dmg = Math.max(1, Math.floor(dmg * kuramaMult));
+              rawDmg = Math.min(99999, rawDmg * kuramaMult);
             }
           }
         }
@@ -16208,6 +16170,7 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
           _setAnim(null);
         }
 
+        dmg = 0;
         let equipDodged = false;
         if (!isImmune && !isDodged) {
           defEquipFx.forEach(fx => {
@@ -16223,28 +16186,18 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
                 rawDmg *= (1 - fx.val);
               }
             });
-            dmg = Math.max(1, Math.floor(rawDmg));
+            dmg = move.isMartialArt && move.p === 0 ? 0 : Math.max(1, Math.floor(rawDmg));
           }
-        }
-
-        if (isImmune || isDodged) {
-          addLog(`造成 0 伤害`);
-        } else if (equipDodged) {
-          addLog(`造成 0 伤害`);
-        } else {
-        let msg = `造成 ${dmg.toLocaleString()} 伤害`;
-        if (isCrit) msg += ` (暴击!)`;
-        if (typeMod >= 2.0) msg += ` 双重效果拔群!`;
-        else if (typeMod > 1.0) msg += ` 效果拔群!`;
-        if (typeMod > 0 && typeMod <= 0.65) msg += ` 双重抵抗，收效甚微...`;
-        else if (typeMod > 0 && typeMod < 1.0) msg += ` 收效甚微...`;
-        addLog(msg);
         }
 
         if (isDodged && source === 'enemy' && battleState) gainSectMomentum(battleState, SECT_MOMENTUM_PER_DODGE);
 
         const damageBeforeGuard = dmg;
-        dmg = consumeTacticalGuard(defState, battleState, dmg);
+        const priorOpening = atkState.volatiles?.tacticalOpening;
+        dmg = consumeTacticalGuard(defState, battleState, dmg, atkState);
+        if (priorOpening !== atkState.volatiles?.tacticalOpening && atkState.volatiles?.tacticalOpening?.family === 'counter') {
+          addLog(`${attacker.name} 露出破绽，下一击可反击增伤20%。`);
+        }
         if (dmg < damageBeforeGuard) addLog(`${defender.name} 的防御化解了 ${damageBeforeGuard - dmg} 伤害。`);
         if (dmg > 0 && (defState.volatiles?.comboBarrierTurns || 0) > 0) {
           dmg = Math.max(1, Math.floor(dmg * 0.5));
@@ -16329,6 +16282,28 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
           atkState.volatiles.recharging = true;
         }
         isDead = defender._capturedAlive ? false : (defender.currentHp <= 0);
+        if (source === 'player' && battleState?._mirrorClonesActive && dmg > 0 && !isDead && !defender._capturedAlive) {
+          const reflectPct = checkMirrorCloneReflect(battleState, source, addLog);
+          if (reflectPct > 0) {
+            defender.currentHp = defender._preHitHp;
+            const reflectDmg = Math.min(attacker.currentHp, Math.max(1, Math.floor(getStats(attacker).maxHp * reflectPct)));
+            attacker.currentHp -= reflectDmg;
+            addLog(`${attacker.name} 受到 ${reflectDmg} 点镜像反伤！`);
+          }
+        }
+        // 战报、吸血、任务和首领积分都只认结算后实际扣除的生命值。
+        const actualPrimaryDamage = Math.max(0, defender._preHitHp - defender.currentHp);
+        dmg = actualPrimaryDamage;
+        const landedDamagingHit = !isImmune && !isDodged && !equipDodged && dmg > 0;
+        let damageMessage = `造成 ${dmg.toLocaleString()} 伤害`;
+        if (landedDamagingHit) {
+          if (isCrit) damageMessage += ' (暴击!)';
+          if (typeMod >= 2) damageMessage += ' 双重效果拔群!';
+          else if (typeMod > 1) damageMessage += ' 效果拔群!';
+          else if (typeMod <= 0.65) damageMessage += ' 双重抵抗，收效甚微...';
+          else if (typeMod < 1) damageMessage += ' 收效甚微...';
+        }
+        addLog(damageMessage);
         if (isDead && source === 'player' && battleState) {
           attacker._sectKillChain = true;
           gainSectMomentum(battleState, SECT_MOMENTUM_PER_KILL);
@@ -16383,26 +16358,19 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
           addLog(`🔍 侦查成功！暗月迷雾散去，敌方信息可见！`);
         }
 
-        // Fix#6: 镜像分身反伤 — 攻击假身时伤害无效并反伤
-        if (source === 'player' && battleState?._mirrorClonesActive && dmg > 0 && !isDead) {
-          const reflectPct = checkMirrorCloneReflect(battleState, source, addLog);
-          if (reflectPct > 0) {
-            defender.currentHp = Math.min(getStats(defender).maxHp, defender.currentHp + dmg);
-            isDead = false;
-            const reflectDmg = Math.max(1, Math.floor(getStats(attacker).maxHp * reflectPct));
-            attacker.currentHp = Math.max(0, attacker.currentHp - reflectDmg);
-            addLog(`${attacker.name} 受到 ${reflectDmg} 点镜像反伤！`);
-          }
-        }
-
-        const actualPrimaryDamage = Math.max(0, (defender._preHitHp ?? defender.currentHp) - defender.currentHp);
-        const landedDamagingHit = !isImmune && !isDodged && !equipDodged && actualPrimaryDamage > 0;
+        const counter = landedDamagingHit && openingReady && defState.volatiles?.tacticalOpening?.family === 'counter';
         if (landedDamagingHit && openingReady) {
           delete defState.volatiles.tacticalOpening;
-          addLog(`协同追击！${attacker.name} 兑现了 ${defender.name} 的破绽。`);
+          addLog(`${counter ? '防守反击' : '协同追击'}！${attacker.name} 抓住了 ${defender.name} 的破绽。`);
         }
         if (!isImmune && !isDodged && !equipDodged) {
-          setBattleImpact({id:++battleImpactSequenceRef.current,source,target:source==='player' ? 'enemy' : 'player',atkSlot:_dCtx?.atkSlot || 0,defSlot:_dCtx?.defSlot || 0,type:move.t,kind:move.isUltraFinisher ? 'beam' : move.isBreathing || move.isMartialArt ? 'slash' : category==='special' ? 'projectile' : 'impact',damage:actualPrimaryDamage,critical:isCrit && landedDamagingHit,opening:openingReady && landedDamagingHit,guarded:wasGuarded,castPortrait:move.isUltraFinisher ? ULTRA_BY_ID[attacker.ultraHeroId]?.portrait : undefined});
+          setBattleImpact({
+            id:++battleImpactSequenceRef.current,source,target:source==='player' ? 'enemy' : 'player',
+            atkSlot:_dCtx?.atkSlot || 0,defSlot:_dCtx?.defSlot || 0,type:move.t,
+            kind:move.isUltraFinisher ? 'beam' : move.isBreathing || move.isMartialArt ? 'slash' : category==='special' ? 'projectile' : 'impact',
+            damage:actualPrimaryDamage,critical:isCrit && landedDamagingHit,opening:openingReady && landedDamagingHit,counter,guarded:wasGuarded,
+            castPortrait:move.isUltraFinisher ? ULTRA_BY_ID[attacker.ultraHeroId]?.portrait : undefined,
+          });
           _setAnim({type:move.t,target:source==='player' ? 'enemy' : 'player',isCrit,isHit:landedDamagingHit});
         }
         if (source === 'player' && landedDamagingHit) {
@@ -16428,6 +16396,19 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
             battleState._consecutiveCrits = 0;
           }
         }
+
+        const applyExtraHit = (hitNumber, amount) => {
+          const capture = source === 'player' && battleState.battleObjective === 'capture_alive';
+          const before = defender.currentHp;
+          defender.currentHp = Math.max(capture ? 1 : 0, before - amount);
+          const dealt = before - defender.currentHp;
+          if (source === 'player') battleState._worldBossDmgDealt = (battleState._worldBossDmgDealt || 0) + dealt;
+          addLog(`追加第${hitNumber}击! 造成 ${dealt} 伤害`);
+          if (capture && amount >= before) {
+            defender._capturedAlive = true;
+            addLog(`🎯 ${defender.name} 被成功制服！`);
+          }
+        };
 
         // 果实攻击附带效果
         if (atkFE && !isDead && dmg > 0) {
@@ -16461,18 +16442,12 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
             let extraHits = (Array.isArray(mh) ? _.random(mh[0], mh[1]) : (typeof mh === 'number' ? mh : 2)) - 1;
             const domMHF = battleState.activeDomain;
             if (domMHF && domMHF.turnsLeft > 0 && domMHF.ownerSide === source && domMHF.effect?.multiHitBoost) extraHits += 1;
-            for (let h = 0; h < extraHits && defender.currentHp > 0; h++) {
+            for (let h = 0; h < extraHits && defender.currentHp > 0 && !defender._capturedAlive; h++) {
               const accuracy = move.acc || 95;
               if (Math.random() * 100 > accuracy) { addLog(`追加第${h+2}击 未命中!`); continue; }
               const hitRoll = (0.75 + Math.random() * 0.25);
               const extraDmg = Math.max(1, Math.floor(dmg * 0.45 * hitRoll));
-              if (battleState?.battleObjective === 'capture_alive') {
-                defender.currentHp = Math.max(1, defender.currentHp - extraDmg);
-                if (defender.currentHp <= 1) { defender.currentHp = 1; defender._capturedAlive = true; }
-              } else {
-                defender.currentHp = Math.max(0, defender.currentHp - extraDmg);
-              }
-              addLog(`追加第${h+2}击! 造成 ${extraDmg} 伤害`);
+              applyExtraHit(h+2, extraDmg);
             }
             isDead = defender.currentHp <= 0;
           }
@@ -16541,7 +16516,7 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
         if (atkSect === 5 && attacker.currentHp > 0 && dmg > 0) {
             const healPct = 0.02 + atkSectLv * 0.008;
             const maxHeal = Math.floor(dmg * 0.25);
-            const heal = Math.min(Math.floor(getStats(attacker).maxHp * healPct), maxHeal > 0 ? maxHeal : 999);
+            const heal = Math.min(Math.floor(getStats(attacker).maxHp * healPct), maxHeal);
             attacker.currentHp = Math.min(getStats(attacker).maxHp, attacker.currentHp + heal);
         }
         if (atkSect === 11 && atkSectLv > 0 && !isDead && move.p > 0 && !defState.volatiles?.confused && Math.random() < (0.03 + atkSectLv * 0.02)) {
@@ -16639,16 +16614,21 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
             let hits = (Array.isArray(mhVal) ? _.random(mhVal[0], mhVal[1]) : (typeof mhVal === 'number' ? mhVal : 2)) - 1;
             const domMH = battleState.activeDomain;
             if (domMH && domMH.turnsLeft > 0 && domMH.ownerSide === source && domMH.effect?.multiHitBoost) hits += 1;
-            for (let h = 0; h < hits && defender.currentHp > 0; h++) {
+            for (let h = 0; h < hits && defender.currentHp > 0 && !defender._capturedAlive; h++) {
               const hitRoll = (0.85 + Math.random() * 0.15);
               const extraDmg = Math.max(1, Math.floor(dmg * 0.45 * hitRoll));
-              defender.currentHp = Math.max(0, defender.currentHp - extraDmg);
-              addLog(`追加第${h+2}击! 造成 ${extraDmg} 伤害`);
+              applyExtraHit(h+2, extraDmg);
             }
             isDead = defender.currentHp <= 0;
           }
         }
 
+        if (source === 'player' && defender._capturedAlive && battleState.battleObjective === 'capture_alive' && checkBattleObjectiveMet(battleState) && handleWinRef.current) {
+          battleState._objectiveWinPending = true;
+          const winParty = battleState.playerCombatStates.map((p, i) => ({ ...(party[i] || {}), ...p }));
+          await handleWinRef.current(winParty, battleState);
+          return 'objective_win';
+        }
         const domOnHit = battleState.activeDomain;
         if (domOnHit && domOnHit.turnsLeft > 0 && dmg > 0 && domOnHit.ownerSide === source) {
             if (domOnHit.effect?.hpDrain) {
@@ -17237,7 +17217,6 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
          auditPlayerHpLoss(battleSnapshot);
          battleResultHandledRef.current = true;
          if (battleSnapshot._weatherOverride) setWeather('CLEAR');
-         if (battleSnapshot.type === 'ultra_trial') { finishUltraTrial(battleSnapshot, true); return; }
          if (battleSnapshot._kaijuEncounter) {
            if (!battleSnapshot.enemyParty?.length || battleSnapshot.enemyParty.some(unit=>unit.currentHp>0)) { battleResultHandledRef.current=false; return; }
            recordKaijuProgress(battleSnapshot.enemyParty,{defeated:true});
@@ -17250,6 +17229,18 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
            setBattle(prev => prev ? ({ ...prev, phase: 'input' }) : null);
            return;
          }
+         const scored = scoreDailyWin(dailyChallenge, battleSnapshot, getLocalDateStr());
+         if (scored) {
+           setDailyChallenge(scored);
+           if (scored.completed) {
+             const reward = dailyReward(badges.length);
+             goldRef.current += reward;
+             setGold(goldRef.current);
+             showMapToast('⚡', '每日挑战完成', `获得 ${reward} 金币奖励！`, 3000);
+             updateAchStat({ totalGoldEarned: reward });
+           }
+         }
+         if (battleSnapshot.type === 'ultra_trial') { finishUltraTrial(battleSnapshot, true); return; }
          if (battleSnapshot.type === 'contest_bug') {
            combatMetrics.finish(battleSnapshot, 'loss');
            const turnCount = battleSnapshot.turnCount || 0;
@@ -19188,23 +19179,6 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
       return;
     }
 
-    // 每日挑战进度
-    if (dailyChallenge && dailyChallenge.date === getLocalDateStr() && !dailyChallenge.completed) {
-      const hasMatchingType = party.some(p => p && p.currentHp > 0 && (p.type === dailyChallenge.type || p.secondaryType === dailyChallenge.type));
-      if (hasMatchingType) {
-        const newWins = (dailyChallenge.wins || 0) + 1;
-        if (newWins >= dailyChallenge.target) {
-          setDailyChallenge(prev => ({ ...prev, wins: newWins, completed: true }));
-          const reward = Math.min(3000 + badges.length * 500, 10000);
-          setGold(g => g + reward);
-          showMapToast('⚡','每日挑战完成',`获得 ${reward} 金币奖励！`,3000);
-          updateAchStat({ totalGoldEarned: reward });
-        } else {
-          setDailyChallenge(prev => ({ ...prev, wins: newWins }));
-        }
-      }
-    }
-
     // 搭档羁绊累积（胜利时额外+10）
     const bondUpdates = {};
     (battleSnapshot.playerCombatStates || []).forEach(p => {
@@ -19569,58 +19543,61 @@ const grantContestReward = (config, score, subjectPet = null, options = {}) => {
     }
   };
 
-  battleKeyboardActionRef.current = {
-    battle,
-    showBallMenu,
-    confirmModal,
-    petPicker,
-    vowModal,
-    setAutoBattle,
-    setBattle,
-    executeTurn,
-    executeDoubleTurn,
-    handlePvPInput,
-    handleRun,
-  };
+  const battleInputBlocked = Boolean(showBallMenu || confirmModal || petPicker || vowModal || showKeyHelp || showTypeChart ||
+    viewStatPet || battleFruitDetail || battleGangDetail || battleGeneralDetail || messageBox || isDialogVisible);
+  battleKeyboardActionRef.current = { battle, blocked: battleInputBlocked, setAutoBattle };
+
+  useEffect(() => {
+    if (!autoBattle || !battle || battle.isPvP) return;
+    if (view !== 'battle' || battleInputBlocked || battle.pendingDoubleMove !== undefined) return;
+    if (battle.showSwitch && !battle.isDouble) {
+      const active = battle.playerCombatStates?.[battle.activeIdx];
+      if (!active || active.currentHp > 0) return;
+      const replacementIdx = (battle.playerCombatStates || []).findIndex((pet, index) => (
+        index !== battle.activeIdx && pet && pet.currentHp > 0
+      ));
+      if (replacementIdx < 0) return;
+      const timer = setTimeout(() => switchPokemon(replacementIdx), 250);
+      return () => clearTimeout(timer);
+    }
+    const isInputPhase = battle.phase === 'input' || battle.phase === 'double_input_2';
+    if (!isInputPhase || battle?.showSwitch) return;
+    const slot = battle.phase === 'double_input_2' ? 1 : 0;
+    const idx = battle.isDouble ? battle.activeIdxs?.[slot] : battle.activeIdx;
+    const player = battle.playerCombatStates?.[idx];
+    if (!player && !battle.isDouble) return;
+    const choice = chooseAutoAction(battle, player, player ? getStats(party[idx] || player).maxHp : 1, canUseCombatMove, getMoveTypeMultiplier);
+    if (!choice) return;
+    const timer = setTimeout(() => battle.isDouble
+      ? executeDoubleTurn(choice.moveIdx, choice.enemyIdx, 'auto') : executeTurn(choice.moveIdx, 'auto'), 250);
+    return () => clearTimeout(timer);
+  }, [autoBattle, battle, view, battleInputBlocked]);
 
   useEffect(() => {
     if (view !== 'battle') return;
     const handleKeyDown = (e) => {
       const x = battleKeyboardActionRef.current;
-      if (!x?.battle) return;
+      if (!x?.battle || x.blocked || e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target && e.target.tagName) || '';
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag) || (e.target && e.target.isContentEditable)) return;
-      if (x.showBallMenu || x.confirmModal || x.petPicker || x.vowModal) return;
-
       const b = x.battle;
-      const key = e.key;
-      if (key === 'a' || key === 'A') {
+      if (b.showSwitch || b.pvpBusy) return;
+      const key = e.key.toLowerCase();
+      if (key === 'a' && !b.isPvP && b.pendingDoubleMove === undefined) {
         e.preventDefault();
         x.setAutoBattle((a) => !a);
         return;
       }
-      if (key === 'r' || key === 'R') {
-        if (e.repeat) return;
-        e.preventDefault();
-        const ph = b.phase;
-        if (ph !== 'input' && ph !== 'input_p1' && ph !== 'double_input_2') return;
-        void x.handleRun();
-        return;
-      }
-      if (!['1', '2', '3', '4'].includes(key)) return;
-      if (e.repeat) return;
-      const ph = b.phase;
-      if (ph !== 'input' && ph !== 'input_p1' && ph !== 'double_input_2') return;
-      if (b.pendingDoubleMove !== undefined) return;
-
-      e.preventDefault();
-      const i = parseInt(key, 10) - 1;
-      if (b.isPvP) {
-        x.handlePvPInput(1, 'move', i);
-        return;
-      }
-      const button = document.querySelectorAll('.battle-move-grid .battle-move-button')[i];
-      if (button && !button.disabled) button.click();
+      if (!['input', 'input_p1', 'double_input_2'].includes(b.phase)) return;
+      const targeting = b.pendingDoubleMove !== undefined;
+      const commands = targeting ? { escape: '[data-cancel-target]' } : {
+        r: '.battle-command-body .btn-run', escape: '.battle-queued-action button',
+        q: '[data-move-page="prev"]', e: '[data-move-page="next"]',
+      };
+      const button = /^[1-4]$/.test(key)
+        ? document.querySelectorAll(targeting ? '[data-battle-target]' : '.battle-move-grid .battle-move-button')[Number(key) - 1]
+        : Object.hasOwn(commands, key) && document.querySelector(commands[key]);
+      if (button && !button.disabled) { e.preventDefault(); button.click(); }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
@@ -20821,24 +20798,26 @@ const renderMenu = () => {
    // ==========================================
   // [修改] 渲染世界地图 (优化：天气下沉到卡片)
   // ==========================================
-  const renderWorldMap = () => <WorldMapScreen {...{ activeSideStory, badges, battle, battleResultHandledRef, bondingProgress, buildRankStats, buildSiegeExternalBonuses, caughtDex, completedChallenges, completedSideStories, createUniqueEquip, currentMapId, dungeonCooldowns, dungeonEntryLockRef, ecoCrisisState, enterInfinityCastle, enterMap, formatGeneralBonusChip, fusionState, gang, genDexFilter, getLocalDateStr, getMapEcology, getRankPerkEffects, getStats, getTodayEcoEvent, gold, goldRef, handleKingdomRecruit, kingdomActionLocksRef, kingdomWar, kingdomWarRef, kwSiegeModal, kwTab, mainStoryProgress, mainStoryStep, mapGrid, mapTab, mapWeathers, narutoState, party, partyRef, renderAvatar, renderGeneralPortraitFace, setAccessories, setActiveSideStory, setBondingModal, setConfirmModal, setDungeonCooldowns, setGang, setGenDexDetail, setGenDexFilter, setGold, setKingdomWar, setKwSiegeModal, setKwTab, setMainStoryProgress, setMainStoryStep, setMapTab, setParty, setSideStoryStates, setStoryProgress, setStoryStep, setView, showMapToast, sideStoryStates, spiritDomainsCleared, startBattle, startEcoCrisis, startWorldBossFight, storyProgress, storyStep, timePhase, triggerEnemyKingdomActions, unlockTitle, updateAchStat, view }} />;
+  const renderWorldMap = () => <WorldMapScreen {...{ getTypeMod, activeSideStory, badges, battle, battleResultHandledRef, bondingProgress, buildRankStats, buildSiegeExternalBonuses, caughtDex, completedChallenges, completedSideStories, createUniqueEquip, currentMapId, dungeonCooldowns, dungeonEntryLockRef, ecoCrisisState, enterInfinityCastle, enterMap, formatGeneralBonusChip, fusionState, gang, genDexFilter, getLocalDateStr, getMapEcology, getRankPerkEffects, getStats, getTodayEcoEvent, gold, goldRef, handleKingdomRecruit, kingdomActionLocksRef, kingdomWar, kingdomWarRef, kwSiegeModal, kwTab, mainStoryProgress, mainStoryStep, mapGrid, mapTab, mapWeathers, narutoState, party, partyRef, renderAvatar, renderGeneralPortraitFace, setAccessories, setActiveSideStory, setBondingModal, setConfirmModal, setDungeonCooldowns, setGang, setGenDexDetail, setGenDexFilter, setGold, setKingdomWar, setKwSiegeModal, setKwTab, setMainStoryProgress, setMainStoryStep, setMapTab, setParty, setSideStoryStates, setStoryProgress, setStoryStep, setView, showMapToast, sideStoryStates, spiritDomainsCleared, startBattle, startEcoCrisis, startWorldBossFight, storyProgress, storyStep, timePhase, triggerEnemyKingdomActions, unlockTitle, updateAchStat, view }} />;
 
    // ==========================================
   // [修复 & 美化] 左侧面板：用户信息与首发精灵
   // ==========================================
   const renderLeftPanel = () => {
-    const leader = party[0];
+    const leader = party.find(p => p?.currentHp > 0) || party[0];
+    const secondary = leader?.secondaryType || leader?.type2;
+    const moves = (leader?.moves || []).map(move => prepareCombatMove(move));
+    const pp = moves.reduce((sum, move) => sum + move.pp, 0);
+    const ppMax = moves.reduce((sum, move) => sum + move.maxPP, 0);
     const stats = leader ? getStats(leader) : null;
     const hpPercent = leader && stats ? (leader.currentHp / Math.max(1, stats.maxHp)) * 100 : 0;
     const typeColor = leader && TYPES[leader.type] ? TYPES[leader.type].color : '#9E9E9E';
     const expPercent = leader ? Math.min(100, (leader.exp / Math.max(1, leader.nextExp)) * 100) : 0;
-    const currentWeatherKeyLocal = mapWeathers[currentMapId] || 'CLEAR';
-    const weatherInfo = WEATHERS ? WEATHERS[currentWeatherKeyLocal] : null;
     const badgeMaps = MAPS.filter(map => map.badge);
     const nextMapObjective = badgeMaps.find(map => !badges.includes(map.badge));
     const mainBadgeCount = MAPS.slice(0, MAIN_GYM_BADGE_COUNT).filter(map => badges.includes(map.badge)).length;
     const collectedBadgeCount = badgeMaps.filter(map => badges.includes(map.badge)).length;
-    const reserveParty = party.slice(1);
+    const reserveParty = party.filter(p => p !== leader);
     const reservePreview = reserveParty.slice(0, 5);
     const reserveHiddenCount = Math.max(0, reserveParty.length - reservePreview.length);
 
@@ -20857,7 +20836,7 @@ const renderMenu = () => {
             {[{icon:'🎖️', val:badges.length, label:'徽章'}, {icon:'📖', val:caughtDex.length, label:'图鉴'}, {icon:'💰', val:gold>=10000?Math.floor(gold/1000)+'k':gold, label:'金币'}, {icon:'💎', val:(achStats.totalGoldEarned ?? 0) >= 100000 ? Math.floor((achStats.totalGoldEarned ?? 0)/1000)+'k' : (achStats.totalGoldEarned ?? 0), label:'累计'}].map((s,i) => (
               <div key={i} style={{minWidth:0, textAlign:'center', padding:'6px 3px', background:'rgba(143,216,255,0.04)', borderRadius:'8px'}}>
                 <div style={{fontSize:'13px', lineHeight:1.1}}>{s.icon}</div>
-                <div style={{fontSize:'13px', fontWeight:'900', color:'#e8f3ff', lineHeight:1.15, marginTop:'2px', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{s.val}</div>
+                <div title={String([badges.length,caughtDex.length,gold,achStats.totalGoldEarned ?? 0][i])} style={{font:'700 12px/1.2 system-ui',fontVariantNumeric:'tabular-nums',color:'#e8f3ff',margin:'3px -4px 0',whiteSpace:'nowrap'}}>{s.val}</div>
                 <div style={{fontSize:'10px', color:'#7fa8c8', marginTop:'2px', whiteSpace:'nowrap', lineHeight:1.15}}>{s.label}</div>
               </div>
             ))}
@@ -20866,14 +20845,14 @@ const renderMenu = () => {
 
         {/* 首发精灵 */}
         {leader && (
-          <div className="panel-card" style={{padding:'0', background:'rgba(10,20,40,0.5)', borderRadius:'14px', overflow:'hidden', boxShadow:'none', border:'1px solid rgba(143,216,255,0.1)'}}>
+          <div className="panel-card map-lead" style={{padding:'0', background:'rgba(10,20,40,0.5)', borderRadius:'14px', overflow:'hidden', boxShadow:'none', border:'1px solid rgba(143,216,255,0.1)'}}>
             <div style={{height:'4px', background:`linear-gradient(90deg, ${typeColor}, ${typeColor}80)`}} />
             <div style={{padding:'14px', textAlign:'center'}}>
-              <div style={{fontSize:'52px', filter:'drop-shadow(0 3px 6px rgba(0,0,0,0.12))', animation:'float 3s ease-in-out infinite', lineHeight:1}}>{renderAvatar(leader)}</div>
+              <div className="map-lead-sprite" style={{fontSize:'52px', filter:'drop-shadow(0 3px 6px rgba(0,0,0,0.12))', animation:'float 3s ease-in-out infinite', lineHeight:1}}>{renderAvatar(leader)}</div>
               <div style={{fontWeight:'800', fontSize:'14px', color:'#e8f3ff', marginTop:'6px'}}>{leader.name} {leader.isShiny && '✨'}</div>
               <div style={{display:'flex', justifyContent:'center', gap:'4px', marginTop:'4px', marginBottom:'8px'}}>
                 <span style={{background:typeColor, color:'#fff', fontSize:'9px', padding:'1px 6px', borderRadius:'4px', fontWeight:'700'}}>{TYPES[leader.type]?.name || leader.type}</span>
-                {leader.type2 && <span style={{background:TYPES[leader.type2]?.color || '#999', color:'#fff', fontSize:'9px', padding:'1px 6px', borderRadius:'4px', fontWeight:'700'}}>{TYPES[leader.type2]?.name || leader.type2}</span>}
+                {secondary && <span style={{background:TYPES[secondary]?.color || '#999', color:'#fff', fontSize:'9px', padding:'1px 6px', borderRadius:'4px', fontWeight:'700'}}>{TYPES[secondary]?.name || secondary}</span>}
                 <span style={{background:'#333', color:'#fff', fontSize:'9px', padding:'1px 6px', borderRadius:'4px', fontWeight:'700'}}>Lv.{leader.level}</span>
               </div>
               <div style={{marginBottom:'6px'}}>
@@ -20894,6 +20873,12 @@ const renderMenu = () => {
                   <span style={{fontSize:'9px', minWidth:'60px', textAlign:'right'}}>{leader.exp}/{leader.nextExp}</span>
                 </div>
               </div>
+              {ppMax > 0 && <button type="button" className="field-pp" aria-pressed={routeMode === 'heal'}
+                title={['本体招式 · 定位精灵中心', ...moves.map(m => `${m.name}  ${m.pp}/${m.maxPP}`)].join('\n')}
+                onClick={() => setRouteMode(mode => mode === 'heal' ? null : 'heal')}>
+                PP <meter value={pp} max={ppMax} low={ppMax * .25} high={ppMax * .5} optimum={ppMax} />
+                <span>{pp}/{ppMax}</span>
+              </button>}
             </div>
           </div>
         )}
@@ -20937,13 +20922,9 @@ const renderMenu = () => {
         {/* 背包 + 金币 */}
         <div className="panel-card" style={{padding:'12px', background:'rgba(10,20,40,0.5)', borderRadius:'14px', boxShadow:'none', border:'1px solid rgba(143,216,255,0.1)'}}>
           <div style={{fontSize:'10px', color:'#7fa8c8', fontWeight:'700', marginBottom:'8px', letterSpacing:'1px'}}>🎒 背包</div>
-          <div style={{display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:'6px'}}>
-            {[{icon:'🔴', val:inventory.balls?.poke||0, label:'精灵球'}, {icon:'🔵', val:inventory.balls?.great||0, label:'超级球'}, {icon:'💊', val:inventory.meds?.potion||0, label:'伤药'}, {icon:'🍇', val:totalBerryCount(inventory.berries), label:'树果'}, {icon:'💰', val:gold>=10000?Math.floor(gold/1000)+'k':gold, label:'金币'}, {icon:'🎖️', val:badges.length, label:'徽章'}].map((item,i) => (
-              <div key={i} style={{background:'rgba(143,216,255,0.06)', padding:'6px', borderRadius:'8px', textAlign:'center'}}>
-                <div style={{fontSize:'14px'}}>{item.icon}</div>
-                <div style={{fontSize:'11px', fontWeight:'700', color:'#e8f3ff'}}>{item.val}</div>
-                <div style={{fontSize:'10px', color:'#7fa8c8'}}>{item.label}</div>
-              </div>
+          <div className="map-supplies">
+            {[{icon:'🔴', val:inventory.balls?.poke||0, label:'精灵球'}, {icon:'🔵', val:inventory.balls?.great||0, label:'超级球'}, {icon:'💊', val:inventory.meds?.potion||0, label:'伤药'}, {icon:'🍇', val:totalBerryCount(inventory.berries), label:'树果'}].map(item => (
+              <span key={item.label} title={`${item.label} × ${item.val}`}><span>{item.icon} {item.label}</span><strong>{item.val}</strong></span>
             ))}
           </div>
         </div>
@@ -20962,8 +20943,6 @@ const renderMenu = () => {
           </div>
           <div style={{marginTop:'8px', padding:'8px 10px', borderRadius:'10px', background:'rgba(212,168,83,0.15)', border:'1px solid rgba(212,168,83,0.2)', fontSize:'11px', lineHeight:1.55, color:'#b8d0e8'}}>
             {nextMapObjective ? <>下一站：<strong style={{color:'#e8f3ff'}}>{nextMapObjective.name}</strong>{nextMapObjective.lvl ? ` · 推荐 Lv.${nextMapObjective.lvl[0]}-${nextMapObjective.lvl[1]}` : ''}</> : '可挑战冠军联盟、契约试炼与无限城深层。'}
-            <br />
-            图鉴收集 · 队伍养成 · 高阶挑战
           </div>
         </div>
       </div>
@@ -20978,8 +20957,14 @@ const renderMenu = () => {
     const theme = THEME_CONFIG[currentMap.type] || THEME_CONFIG.grass;
     const encounters = currentMap.pool || [];
     const totalCount = encounters.length;
-    const caughtCount = encounters.filter(id => caughtDex.includes(id)).length;
+    const caughtSet = new Set(caughtDex);
+    const caughtCount = encounters.reduce((count, id) => count + Number(caughtSet.has(id)), 0);
     const progressPercent = totalCount > 0 ? (caughtCount / totalCount) * 100 : 0;
+    const discoveredSpecies = encounters
+      .filter(id => caughtSet.has(id))
+      .map(id => POKEDEX_BY_ID.get(id))
+      .filter(Boolean);
+    const previewSpecies = discoveredSpecies.slice(0, 4);
     const mapOwner = kingdomWar?.territories?.[currentMapId]?.owner;
     const ownerFaction = mapOwner && mapOwner !== 'neutral' ? FACTIONS[mapOwner] : null;
     const ecoPatrolItems = [
@@ -21003,7 +20988,7 @@ const renderMenu = () => {
             <div style={{fontSize:'16px', fontWeight:'900', color:'#e8f3ff', marginBottom:'5px'}}>{currentMap.name}</div>
             <div style={{display:'flex', gap:'6px', flexWrap:'wrap'}}>
               <span style={{fontSize:'10px', background:'rgba(143,216,255,0.15)', color:'#e8f3ff', padding:'3px 8px', borderRadius:'6px', fontWeight:'700', border:`1px solid ${currentMap.color || '#4CAF50'}40`}}>Lv.{currentMap.lvl?.[0] || '?'}-{currentMap.lvl?.[1] || '?'}</span>
-              <span style={{fontSize:'10px', background:'rgba(143,216,255,0.15)', color:'#e8f3ff', padding:'3px 8px', borderRadius:'6px', fontWeight:'700'}}>{currentMap.type || '野外'}</span>
+              <span style={{fontSize:'10px', background:'rgba(143,216,255,0.15)', color:'#e8f3ff', padding:'3px 8px', borderRadius:'6px', fontWeight:'700'}}>{getMapPixelTheme(currentMap).label || '野外'}</span>
               {ownerFaction && <span style={{fontSize:'10px', background:ownerFaction.color+'20', color:ownerFaction.color, padding:'3px 8px', borderRadius:'6px', fontWeight:'700', border:`1px solid ${ownerFaction.color}40`}}>{ownerFaction.icon} {ownerFaction.name}领</span>}
             </div>
           </div>
@@ -21023,23 +21008,30 @@ const renderMenu = () => {
             <span style={{color:'#86efac'}}>{ecoPatrolFinished}/{ecoPatrolTotal}</span>
           </button>
           {encounters.length === 0 ? (
-            <div style={{textAlign:'center', padding:'8px', color:'#6898b8', fontSize:'11px'}}>这里似乎很安静...</div>
+            <div className="map-ecology-empty">这里暂时没有野外遭遇记录。</div>
           ) : (
-            <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(38px, 1fr))', gap:'5px'}}>
-              {encounters.map(pokeId => {
-                const poke = POKEDEX.find(p => p.id === pokeId);
-                if (!poke) return null;
-                const isCaught = caughtDex.includes(pokeId);
-                const tc = TYPES[poke.type]?.color || '#ccc';
-                return (
-                  <div key={pokeId} title={isCaught ? `${poke.name} [${TYPES[poke.type]?.name}]` : '???'} style={{aspectRatio:'1/1', borderRadius:'8px', background: isCaught ? 'rgba(143,216,255,0.08)' : 'rgba(0,0,0,0.2)', border: isCaught ? `1px solid ${tc}55` : '1px solid rgba(143,216,255,0.08)', display:'flex', alignItems:'center', justifyContent:'center', position:'relative', cursor:'help', overflow:'hidden', transition:'transform 0.2s', boxShadow:'none'}} onMouseOver={e => e.currentTarget.style.transform='translateY(-2px)'} onMouseOut={e => e.currentTarget.style.transform=''}>
-                    <div style={{fontSize:'20px', filter: isCaught ? 'none' : 'grayscale(100%) opacity(0.3) blur(0.5px)', transform: isCaught ? 'scale(1)' : 'scale(0.8)'}}>{renderAvatar(poke)}</div>
-                    {isCaught && <div style={{position:'absolute', top:'1px', right:'2px', fontSize:'9px', color:tc}}>✓</div>}
-                    {isCaught && <div style={{position:'absolute', bottom:0, left:0, right:0, height:'2px', background:tc}} />}
-                  </div>
-                );
-              })}
-            </div>
+            <>
+              {previewSpecies.length ? (
+                <div className="map-ecology-sightings" aria-label="本区已发现的精灵">
+                  {previewSpecies.map(poke => {
+                    const typeColor = TYPES[poke.type]?.color || '#8db2c7';
+                    return (
+                      <div key={poke.id} className="map-ecology-sighting" title={`${poke.name} · ${TYPES[poke.type]?.name || '未知属性'}`}>
+                        <span className="map-ecology-sighting-avatar" style={{'--sighting-color': typeColor}}>{renderAvatar(poke)}</span>
+                        <span className="map-ecology-sighting-name">{poke.name}</span>
+                        <span className="map-ecology-sighting-check" aria-label="已发现">✓</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="map-ecology-empty">还没有发现本区精灵，探索草丛寻找踪迹。</div>
+              )}
+              <div className="map-ecology-footer">
+                <span>{caughtCount === totalCount ? '本区生态已完整记录' : `尚有 ${totalCount - caughtCount} 种等待发现`}</span>
+                <button type="button" onClick={() => setView('pokedex')}>打开图鉴 <span aria-hidden="true">↗</span></button>
+              </div>
+            </>
           )}
         </div>
 
@@ -21049,6 +21041,8 @@ const renderMenu = () => {
           const dc = dailyChallenge;
           const isToday = dc && dc.date === today;
           const completed = isToday && dc.completed;
+          const hasChallengeType = isToday && getAvailableDailyChallengeTypes(party.filter(p => p?.currentHp > 0)).includes(dc.type);
+          const target = Math.max(1, Number(dc?.target) || 3);
           return (
             <div className="panel-card" style={{padding:'14px', background: completed ? 'rgba(76,175,80,0.12)' : 'rgba(255,152,0,0.12)', borderRadius:'14px', boxShadow:'none', border: completed ? '1px solid #4CAF50' : '1px solid #FF9800', borderLeft: completed ? '4px solid #4CAF50' : '4px solid #FF9800'}}>
               <div style={{display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:'6px'}}>
@@ -21061,11 +21055,16 @@ const renderMenu = () => {
                 <div style={{textAlign:'center', fontSize:'12px', color:'#4CAF50', fontWeight:'700'}}>✅ 已完成！奖励已发放</div>
               ) : (
                 <div>
-                  <div style={{fontSize:'12px', color:'#c8ddf0', marginBottom:'6px'}}>使用 <span style={{color:TYPES[dc.type]?.color || '#333', fontWeight:'700'}}>{dc.typeName}</span> 系精灵赢得战斗</div>
-                  <div style={{height:'6px', background:'rgba(143,216,255,0.08)', borderRadius:'3px', overflow:'hidden'}}>
-                    <div style={{width:`${Math.min(100, (dc.wins / dc.target) * 100)}%`, height:'100%', background:'linear-gradient(90deg,#FF9800,#F57C00)', transition:'width 0.3s', borderRadius:'3px'}} />
+                  <div className="map-daily-challenge-copy">
+                    <span style={{color:TYPES[dc.type]?.color || '#b9c7d5', fontWeight:'800'}}>{dc.typeName}系</span> 精灵在场存活并获胜
                   </div>
-                  <div style={{fontSize:'12px', color:'#8fb8d8', textAlign:'right', marginTop:'2px'}}>{dc.wins}/{dc.target}</div>
+                  <div style={{height:'6px', background:'rgba(143,216,255,0.08)', borderRadius:'3px', overflow:'hidden'}}>
+                    <div style={{width:`${Math.min(100, ((Number(dc.wins) || 0) / target) * 100)}%`, height:'100%', background:'linear-gradient(90deg,#FF9800,#F57C00)', transition:'width 0.3s', borderRadius:'3px'}} />
+                  </div>
+                  <div className="map-daily-challenge-progress">
+                    <span>{Number(dc.wins) || 0}/{target} 胜 · {dailyReward(badges.length).toLocaleString()} 金</span>
+                    <button type="button" onClick={() => hasChallengeType ? setView('tactics') : setTeamMode(true)}>{hasChallengeType ? '备战' : '调整队伍'}</button>
+                  </div>
                 </div>
               )}
             </div>
@@ -21095,7 +21094,7 @@ const renderMenu = () => {
         {/* 图例 */}
         <div className="panel-card" style={{padding:'10px', background:'rgba(10,20,40,0.6)', borderRadius:'14px', boxShadow:'none', border:'1px solid rgba(143,216,255,0.1)'}}>
           <div style={{display:'flex', flexWrap:'wrap', gap:'4px', justifyContent:'center'}}>
-            {[{i:theme.obstacle, l:'障碍'}, {i:theme.water, l:'水域'}, {i:'🪨', l:'矿石'}, {i:'🎁', l:'宝箱'}, {i:'🏥', l:'中心'}, {i:'🏪', l:'商店'}, {i:'🔮', l:'祭坛'}, {i:'🧳', l:'旅商'}, {i:'🌀', l:'传送'}, {i:'💎', l:'泉水'}, {i:'⚔️', l:'精英'}].map((item,idx) => (
+            {[{i:theme.obstacle, l:'障碍'}, {i:theme.water, l:'水域'}, {i:'🪨', l:'矿石'}, {i:'🎁', l:'宝箱'}, {i:'🏥', l:'中心'}, {i:'🏟️', l:'道馆'}, {i:'🔮', l:'祭坛'}, {i:'🧳', l:'旅商'}, {i:'🌀', l:'传送'}, {i:'💎', l:'泉水'}, {i:'⚔️', l:'精英'}].map((item,idx) => (
               <div key={idx} style={{display:'flex', alignItems:'center', gap:'2px', fontSize:'9px', color:'#8fb8d8', background:'rgba(143,216,255,0.05)', padding:'2px 6px', borderRadius:'8px', border:'1px solid rgba(143,216,255,0.08)'}}>
                 <span>{item.i}</span> {item.l}
               </div>
@@ -21127,6 +21126,7 @@ const renderMenu = () => {
   // ==========================================
   const renderTeamModal = () => {
     if (!teamMode && !usingItem) return null; // 如果没开启且没在使用物品，不显示
+    const alive = party.filter(p => p.currentHp > 0);
 
     // 关闭逻辑
     const handleClose = () => {
@@ -21144,15 +21144,15 @@ const renderMenu = () => {
           background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(5px)',
           display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1500
       }}>
-        <div className="team-modal-container" onClick={e => e.stopPropagation()}>
+        <div className="team-modal-container field-squad" role="dialog" aria-modal="true" aria-label="我的伙伴" onClick={e => e.stopPropagation()}>
             
             {/* 1. 顶部标题栏 */}
             <div className="team-modal-header">
                 <div style={{display:'flex', alignItems:'center', gap:'10px'}}>
-                    <span style={{fontSize:'24px'}}>🛡️</span>
+                    <Users size={24}/>
                     <div>
                         <div style={{fontSize:'18px', fontWeight:'800', color:'#333'}}>我的伙伴</div>
-                        <div style={{fontSize:'11px', color:'#999', letterSpacing:'1px'}}>MY POKEMON TEAM ({party.length}/6)</div>
+                        <div className="squad-count">队伍 {party.length}/6 · 可出战 {alive.length} 位</div>
                     </div>
                 </div>
                 
@@ -21165,8 +21165,12 @@ const renderMenu = () => {
                 )}
 
                 <div className="team-modal-tools">
-                  {!usingItem && <button className="team-recovery-btn" onClick={recoverTeam}>全队治疗</button>}
-                  <button className="btn-close-round" aria-label="关闭伙伴列表" onClick={handleClose}>×</button>
+                  {!usingItem && <>
+                    <button className="squad-tool" onClick={() => { handleClose(); setPcMode(true); }}><Archive size={15}/>寄存与调换</button>
+                    <button className="squad-tool" onClick={() => { handleClose(); setView('tactics'); }}><Shield size={15}/>备战</button>
+                    <button className="team-recovery-btn" onClick={recoverTeam} title="预览伤药消耗"><HeartPulse size={15}/>全队治疗</button>
+                  </>}
+                  <button className="squad-tool" aria-label="关闭伙伴列表" title="关闭伙伴列表" autoFocus onClick={handleClose}><X size={16}/></button>
                 </div>
             </div>
 
@@ -21178,6 +21182,9 @@ const renderMenu = () => {
                     const hpPercent = Math.min(100, (p.currentHp / Math.max(1, stats.maxHp)) * 100);
                     const isFainted = p.currentHp <= 0;
                     const typeConfig = TYPES[p.type] || TYPES.NORMAL;
+                    const ppMoves = (p.moves || []).map(move => prepareCombatMove(move));
+                    const remainingPP = ppMoves.reduce((sum, m) => sum + m.pp, 0);
+                    const maxPP = ppMoves.reduce((sum, m) => sum + m.maxPP, 0);
                     
                     // 装备检查
                     const hasEquip = p.equips && p.equips.some(e => e);
@@ -21196,14 +21203,12 @@ const renderMenu = () => {
                                  else setViewStatPet(p); // 点击查看详情
                              }}
                         >
-                            {/* 背景装饰字 */}
-                            <div className="card-bg-text">{p.type}</div>
 
                             {/* 左侧：头像与等级 */}
                             <div className="card-left">
                                 <div className="card-avatar-box">
                                     {renderAvatar(p)}
-                                    {i === 0 && <div className="leader-badge">👑</div>}
+                                    {p === alive[0] && <Crown className="leader-badge" aria-label="当前出战首位" color="#ffd56a" size={17}/>}
                                 </div>
                                 <div className="card-lvl-badge" style={{background: typeConfig.color}}>
                                     Lv.{p.level}
@@ -21213,7 +21218,8 @@ const renderMenu = () => {
                             {/* 右侧：信息与状态 */}
                             <div className="card-right">
                                 <div className="card-name-row">
-                                    <span className="card-name">{p.name}</span>
+                                    <span className="card-name" title={p.name}>{p.name}</span>
+                                    <small>{getUnitTypeList(p).map(t => TYPES[t]?.name || t).join(' / ')}</small>
                                     <div style={{display:'flex', gap:'4px'}}>
                                         {p.isShiny && <span className="shiny-dot">✨</span>}
                                         {hasEquip && <span className="equip-dot" title="持有装备">🛡️</span>}
@@ -21223,8 +21229,8 @@ const renderMenu = () => {
                                 {/* 血条 */}
                                 <div className="card-bar-group">
                                     <div style={{display:'flex', justifyContent:'space-between', fontSize:'10px', color:'#666', marginBottom:'2px'}}>
-                                        <span>HP</span>
-                                        <span>{Math.floor(p.currentHp).toLocaleString()}/{stats.maxHp.toLocaleString()}</span>
+                                        <span>HP {Math.floor(p.currentHp).toLocaleString()}/{stats.maxHp.toLocaleString()}</span>
+                                        <span title={ppMoves.map(m => `${m.name} ${m.pp}/${m.maxPP}`).join('\n')}>PP {remainingPP}/{maxPP}</span>
                                     </div>
                                     <div className="bar-track-sm">
                                         <div className="bar-fill-sm" style={{
@@ -21237,11 +21243,11 @@ const renderMenu = () => {
                                 {/* 快捷操作栏 (仅在非物品使用模式下显示) */}
                                 {!usingItem && !isFainted && (
                                     <div className="card-actions">
-                                        <button onClick={(e) => { e.stopPropagation(); usePotion(i); }} title="快速治疗">💊</button>
-                                        <button onClick={(e) => { e.stopPropagation(); useBerry(i); }} title="喂食树果">🍒</button>
-                                        {i !== 0 && <button onClick={(e) => { e.stopPropagation(); setLeader(i); }} title="设为首发">⬆️</button>}
-                                        {i > 0 && <button onClick={(e) => { e.stopPropagation(); swapPartySlots(i, i-1); }} title="上移">🔼</button>}
-                                        {i < party.length - 1 && <button onClick={(e) => { e.stopPropagation(); swapPartySlots(i, i+1); }} title="下移">🔽</button>}
+                                        <button onClick={(e) => { e.stopPropagation(); usePotion(i); }} title={`伤药 · 恢复 ${MEDICINES.potion.val} HP · 剩余 ${inventory.meds?.potion || 0}`}><Pill size={15}/></button>
+                                        <button onClick={(e) => { e.stopPropagation(); useBerry(i); }} title="喂食树果"><Cherry size={15}/></button>
+                                        {i !== 0 && <button onClick={(e) => { e.stopPropagation(); setLeader(i); }} title="设为首发"><Crown size={15}/></button>}
+                                        {i > 0 && <button onClick={(e) => { e.stopPropagation(); swapPartySlots(i, i-1); }} title="上移"><ChevronUp size={15}/></button>}
+                                        {i < party.length - 1 && <button onClick={(e) => { e.stopPropagation(); swapPartySlots(i, i+1); }} title="下移"><ChevronDown size={15}/></button>}
                                     </div>
                                 )}
                                 {isFainted && <div className="fainted-text">濒死状态</div>}
@@ -21250,13 +21256,6 @@ const renderMenu = () => {
                     );
                 })}
 
-                {/* 补齐空槽位 */}
-                {[...Array(6 - party.length)].map((_, i) => (
-                    <div key={`empty-${i}`} className="team-member-card empty">
-                        <div style={{fontSize:'24px', opacity:0.3}}>➕</div>
-                        <div style={{fontSize:'12px', color:'#aaa', marginTop:'5px'}}>空槽位</div>
-                    </div>
-                ))}
             </div>
         </div>
       </div>
@@ -21445,8 +21444,8 @@ const renderMenu = () => {
   // ==========================================
   const renderEnvironmentOverlay = (scope = 'battle') => {
     const isMapScope = scope === 'map';
-    const timeLayerZ = isMapScope ? 6 : 8;
-    const weatherLayerZ = isMapScope ? 7 : 9;
+    const timeLayerZ = isMapScope ? 6 : 0;
+    const weatherLayerZ = isMapScope ? 7 : 1;
     // 1. 动态注入 CSS 动画 (确保动画一定生效，无需外部CSS)
     const cssStyles = `
       @keyframes rain-drop {
@@ -21574,15 +21573,14 @@ const renderMenu = () => {
     } else if (weather === 'SUN') {
         weatherNode = (
             <div className={`environment-weather-overlay environment-weather-overlay--${scope} is-sun`} data-weather="SUN" style={{position:'absolute', inset:0, pointerEvents:'none', zIndex:weatherLayerZ, overflow:'hidden'}}>
-                {/* 右上角旋转的大太阳 */}
-                <div className="environment-sun-disc" style={{
+                {isMapScope && <div className="environment-sun-disc" style={{
                     position:'absolute', top:'-40px', right:'-40px', 
                     width:'150px', height:'150px',
                     display: 'flex', alignItems: 'center', justifyContent: 'center',
                     animation: 'sun-spin 20s linear infinite'
                 }}>
                     <div style={{width:80, height:80, borderRadius:'50%', background:'radial-gradient(circle, #FFD54F, #FF9800)', boxShadow:'0 0 40px #FFD54F, 0 0 80px #FF980088, 0 0 120px #FFD54F44'}} />
-                </div>
+                </div>}
                 {/* 强烈的暖光滤镜 */}
                 <div style={{position:'absolute', inset:0, background:'radial-gradient(circle at 90% 10%, rgba(255,200,0,0.25) 0%, transparent 60%)', mixBlendMode:'screen'}}></div>
             </div>
@@ -21614,6 +21612,11 @@ const renderMenu = () => {
       storyStep,
       { x: GRID_W - 2, y: GRID_H - 2 }
     );
+    const route = routeMode === 'heal' ? findFieldRoute(mapGrid, playerPos)
+      : routeMode === 'story' && storyObjective ? findFieldRoute(mapGrid, playerPos, storyObjective) : null;
+    const goal = routeMode === 'heal' ? route?.[route.length - 1] : storyObjective;
+    const routeCells = new Set(route?.map(cell => `${cell.x},${cell.y}`));
+    const routeTitle = routeMode === 'heal' ? '精灵中心 · 免费恢复' : storyObjective?.name || '本区暂无主线';
     const theme = THEME_CONFIG[currentMapInfo.type] || THEME_CONFIG.grass;
     const mapPixelTheme = getMapPixelTheme(currentMapInfo);
     
@@ -21626,11 +21629,6 @@ const renderMenu = () => {
     
     const weatherInfo = WEATHERS[currentWeatherKey];
 
-    const handleExitAndSave = () => {
-      persistSave(true);
-      setView('world_map');
-    };
-    
     return (
       <div
         className={`screen grid-screen game-ui-wrapper grid-screen-redesign ${theme.cssClass} map-biome-${mapPixelTheme.biome} map-pattern-${mapPixelTheme.pattern}`}
@@ -21718,16 +21716,15 @@ const renderMenu = () => {
               </div>
             </div>
           </div>
-          {/* 当前剧情任务提示条 */}
-          {storyObjective && (
-            <div
-              className={`grid-quest-banner ${storyObjective.kind === 'gym' ? 'is-gym-target' : ''}`}
-              style={{padding:'6px 14px', background: storyObjective.kind === 'gym' ? 'rgba(239,83,80,0.16)' : 'rgba(255,152,0,0.15)', borderRadius:'8px', marginBottom:'4px', fontSize:'13px', color: storyObjective.kind === 'gym' ? '#B71C1C' : '#BF360C', fontWeight:'bold', display:'flex', justifyContent:'space-between', alignItems:'center', border: storyObjective.kind === 'gym' ? '1px solid rgba(239,83,80,0.45)' : '1px solid rgba(255,152,0,0.35)'}}
-            >
-              <span>{storyObjective.kind === 'gym' ? '❗ 当前主线：' : (storyObjective.type === 'battle' ? '⚔️ ' : '💬 ')}{storyObjective.name}</span>
-              <span style={{color: storyObjective.kind === 'gym' ? '#C62828' : '#E65100', fontWeight:'800'}}>📍({storyObjective.x},{storyObjective.y})</span>
-            </div>
-          )}
+          <div className="grid-quest-banner field-route">
+            <button type="button" disabled={!storyObjective} aria-pressed={routeMode === 'story' && !!storyObjective}
+              title="切换主线路线" onClick={() => setRouteMode(mode => mode === 'story' ? null : 'story')}><Route size={15}/>主线</button>
+            <button type="button" aria-pressed={routeMode === 'heal'} title="切换最近的精灵中心路线"
+              onClick={() => setRouteMode(mode => mode === 'heal' ? null : 'heal')}><HeartPulse size={15}/>补给</button>
+            <strong title={routeTitle}>{routeTitle}</strong>
+            <span>{route ? `${route.length} 步` : routeMode && (storyObjective || routeMode === 'heal') ? '暂无直达路线' : ''}
+              {goal && `  (${goal.x}, ${goal.y})`}</span>
+          </div>
           {/* 2D 视口地图 - 自适应铺满 */}
           <div className="grid-viewport-v2 map-viewport-frame" ref={mapViewportRef} style={{
               '--map-bg': theme.bg,
@@ -21751,8 +21748,11 @@ const renderMenu = () => {
               const camY = GRID_H <= VIEW_ROWS
                 ? Math.floor((GRID_H - VIEW_ROWS) / 2)
                 : Math.max(0, Math.min(GRID_H - VIEW_ROWS, playerPos.y - halfH));
-              const offsetX = Math.floor((vpW - totalW) / 2);
-              const offsetY = Math.floor((vpH - totalH) / 2);
+              // Keep the entire player's tile in view, even against a map edge.
+              const cameraOffset = (viewport, size, tile) => Math.max(viewport - size,
+                Math.min(0, Math.round(viewport / 2 - (tile + 0.5) * TILE_SZ)));
+              const offsetX = cameraOffset(vpW, totalW, playerPos.x - camX);
+              const offsetY = cameraOffset(vpH, totalH, playerPos.y - camY);
 
               const leaderPet = party.find(p => p && p.currentHp > 0) || party[0];
               const leaderSprite = leaderPet ? getSpriteUrl(leaderPet) : null;
@@ -21867,7 +21867,7 @@ const renderMenu = () => {
                     content = (<div className="npc-icon npc-enemy npc-lv3"><div className="npc-head" /><div className="npc-body" /><div className="npc-bubble" style={{background:'#FF9800'}}>💰</div></div>);
                   }
 
-                  const tileTitle = type === 7 ? '高草丛 (遇敌率高)' : type === 5 ? '沙地 (遇敌率中)' : type === 2 ? '平地 (遇敌率低)' : type === 8 ? '精灵中心 (免费回复)' : type === 9 ? (storyObjective?.kind === 'gym' && storyObjective.x === wx && storyObjective.y === wy ? '道馆（当前主线目标）' : '道馆') : type === 4 ? '宝箱' : undefined;
+                  const tileTitle = type === 7 ? '高草丛 (遇敌率高)' : type === 5 ? '沙地 (遇敌率低)' : type === 2 ? '平地 (遇敌率中)' : type === 8 ? '精灵中心 (免费回复)' : type === 9 ? (storyObjective?.kind === 'gym' && storyObjective.x === wx && storyObjective.y === wy ? '道馆（当前主线目标）' : '道馆') : type === 4 ? '宝箱' : undefined;
                   cells.push(
                     <div key={`${vx}-${vy}`}
                       className={`mt-cell ${tileClass}`}
@@ -21875,6 +21875,7 @@ const renderMenu = () => {
                       style={{width:TILE_SZ, height:TILE_SZ, animationDelay: type===7||type===3 ? `${seed*0.15}s` : undefined}}
                     >
                       {content}
+                      {!isPlayer && routeCells.has(`${wx},${wy}`) && <i aria-hidden="true" className={`field-step${goal?.x === wx && goal?.y === wy ? ' destination' : ''}`} />}
                       {isPlayer && (
                         <div
                           key={`${playerPos.x}-${playerPos.y}-${playerPos.stepTick || 0}`}
@@ -21913,58 +21914,63 @@ const renderMenu = () => {
             {renderEnvironmentOverlay('map')}
             <div className="map-vignette" />
           </div>
-          {/* 底部菜单栏 (保持不变) */}
-          <div className="map-dock-capsule" style={{display:'flex', flexWrap:'wrap', justifyContent:'center', gap:'0', width:'100%'}}>
-            <button className="dock-btn-capsule" onClick={manualSave} disabled={saving}
-                style={{display:'flex', flexDirection:'column', alignItems:'center', gap:'2px', background:'transparent', border:'none', cursor: saving ? 'not-allowed' : 'pointer', opacity: saving ? 0.6 : 1, flex:'1 1 0', minWidth:'42px', maxWidth:'60px'}}>
-                <div style={{fontSize: '20px', lineHeight: '1'}}>{saving ? '⏳' : '💾'}</div>
-                <div style={{fontSize: '11px', fontWeight: 'bold', color:'#555', whiteSpace:'nowrap'}}>{saving ? '保存中...' : '存档'}</div>
-            </button>
-            {[
-              { id: 'worldmap', icon: '🗺️', label: '地图', action: () => { handleExitAndSave(); setMapTab('maps'); } },
-              { id: 'dungeons', icon: '⚔️', label: '副本', action: () => { handleExitAndSave(); setMapTab('dungeons'); } },
-              { id: 'ecology', icon: '🌿', label: '生态', action: () => setEcoPanelOpen(true) },
-              { id: 'team', icon: '🛡️', label: '伙伴', action: () => setTeamMode(true) },
-              { id: 'shop', icon: '🛍️', label: '商店', action: () => setShopMode(true) },
-              { id: 'fusion', icon: '🧬', label: '融合', action: () => setFusionMode(true) },
-              { id: 'fusion_hub', icon: <Shield size={20}/>, label: '战术室', action: () => setView('tactics') },
-              { id: 'bag', icon: '🎒', label: '背包' },
-              { id: 'pvp', icon: '⚔️', label: '对战', action: () => setPvpMode(true) },
-              { id: 'league', icon: '🏆', label: '联盟' },
-              { id: 'pc', icon: '💻', label: '电脑', action: () => setPcMode(true) },
-              { id: 'card', icon: '📋', label: '资料', action: () => setView('trainer_card') },
-              { id: 'achievements', icon: '🏅', label: '成就', action: () => setView('achievements') },
-              { id: 'pokedex', icon: '📖', label: '图鉴', action: () => setView('pokedex') },
-              { id: 'ultra', icon: <Sparkles size={20}/>, label: '奥特曼', action: () => {setUltraResult(null);setView('ultra');} },
-              { id: 'kaiju', icon: <Shield size={20}/>, label: '怪兽', action: () => {setRaidResult(null);setKaijuTab('dex');setView('kaiju');} },
-              { id: 'fruit_dex', icon: '🍎', label: '果实', action: () => setView('fruit_dex') },
-              { id: 'naruto', icon: '🍥', label: '忍者', action: () => setView('naruto_exam') },
-              { id: 'jutsu_codex', icon: '📖', label: '忍术', action: () => setView('jutsu_codex') },
-              { id: 'skill_dex', icon: '⚡', label: '技能', action: () => setView('skill_dex') },
-              { id: 'activity', icon: '🎪', label: '活动', action: () => setActivityCenter(true) },
-              { id: 'gang', icon: '🏴', label: '帮派', action: () => setView('gang') },
-              { id: 'kingdom', icon: kingdomWar?.faction ? FACTIONS[kingdomWar.faction]?.icon || '🏰' : '🏰', label: '国战', action: () => { handleExitAndSave(); setMapTab('kingdom'); } },
-              { id: 'general_dex', icon: '📜', label: '名将', badge: (kingdomWar?.generalDraws || 0), action: () => setView('general_dex') },
-              { id: 'housing', icon: '🏡', label: '家园', action: () => setView('housing') },
-              { id: 'guide', icon: '❓', label: '说明', action: () => setView('guide') },
-              { id: 'keyhelp', icon: '⌨️', label: '快捷键', action: () => setShowKeyHelp(true) },
-              { id: 'settings', icon: '⚙️', label: '设置', action: () => setView('settings') },
-            ].map(btn => {
-              const growthIds = ['team','shop','fusion','fusion_hub','bag','pc','fruit_dex','naruto','jutsu_codex','skill_dex','activity','gang','housing'];
-              const infoIds = ['card','achievements','pokedex','ultra','kaiju','general_dex','guide'];
-              const systemIds = ['keyhelp','settings'];
-              const dockGroup = growthIds.includes(btn.id) ? 'growth' : infoIds.includes(btn.id) ? 'info' : systemIds.includes(btn.id) ? 'system' : 'explore';
-              const startsGroup = ['team','card','keyhelp'].includes(btn.id);
-              return (
-              <button key={btn.id} className={`dock-btn-capsule ${startsGroup ? 'dock-group-start' : ''}`} data-dock-group={dockGroup} onClick={btn.action || (() => setView(btn.id))}
-                style={{display:'flex', flexDirection:'column', alignItems:'center', gap:'2px', background:'transparent', border:'none', cursor:'pointer', position:'relative', flex:'1 1 0', minWidth:'42px', maxWidth:'60px'}}>
-                  <div style={{fontSize: '20px', lineHeight: '1'}}>{btn.icon}</div>
-                  <div style={{fontSize: '11px', fontWeight: 'bold', color:'#555', whiteSpace:'nowrap'}}>{btn.label}</div>
-                  {btn.badge > 0 && <div style={{position:'absolute', top:'-2px', right:'-2px', width:'16px', height:'16px', borderRadius:'50%', background:'#E53935', color:'#fff', fontSize:'9px', fontWeight:'800', display:'flex', alignItems:'center', justifyContent:'center', border:'2px solid #fff'}}>{btn.badge}</div>}
-              </button>
-              );
-            })}
-          </div>
+          <MapCommandDock
+            open={commandMenuOpen} setOpen={setCommandMenuOpen}
+            quickItems={[
+              { id: 'save', icon: saving ? '⏳' : '💾', label: saving ? '保存中' : '存档', description: '保存当前进度', onClick: manualSave, disabled: saving },
+              { id: 'worldmap', icon: '🗺️', label: '地图', description: '切换探索区域', onClick: () => { handleExitAndSave(); setMapTab('maps'); } },
+              { id: 'dungeons', icon: '⚔️', label: '副本', description: '挑战副本与试炼', onClick: () => { handleExitAndSave(); setMapTab('dungeons'); } },
+              { id: 'team', icon: '🛡️', label: '队伍', description: '编排出战精灵', onClick: () => setTeamMode(true) },
+              { id: 'bag', label: '背包', description: '使用道具与装备', onClick: () => setView('bag') },
+              { id: 'pvp', icon: '⚔️', label: '对战', description: '进入玩家对战', onClick: () => setPvpMode(true) },
+              { id: 'more', icon: '✦', label: '系统', description: '打开全部游戏系统', accessibleLabel: '打开游戏系统导航' },
+            ]}
+            sections={[
+              {
+                id: 'adventure', icon: '🧭', title: '冒险', description: '继续探索世界与挑战内容。', items: [
+                  { id: 'ecology', icon: '🌿', label: '生态巡护', description: '调查区域事件与生态危机', onClick: () => setEcoPanelOpen(true) },
+                  { id: 'league', label: '联盟', description: '参加联盟晋级挑战', onClick: () => setView('league') },
+                  { id: 'activity', icon: '🎪', label: '活动中心', description: '查看限时与日常活动', onClick: () => setActivityCenter(true) },
+                  { id: 'kingdom', icon: kingdomWar?.faction ? FACTIONS[kingdomWar.faction]?.icon || '🏰' : '🏰', label: '国战', description: '查看势力版图与赛季战事', onClick: () => { handleExitAndSave(); setMapTab('kingdom'); } },
+                ],
+              },
+              {
+                id: 'battle-prep', icon: '⚔️', title: '战斗准备', description: '配置队伍与跨作品战斗能力。', items: [
+                  { id: 'tactics', icon: <Shield size={18}/>, label: '战术室', description: '设置战斗协同与战术方案', onClick: () => setView('tactics') },
+                  { id: 'fusion', icon: '🧬', label: '精灵融合', description: '融合精灵并管理融合成长', onClick: () => setFusionMode(true) },
+                  { id: 'skill_dex', icon: '⚡', label: '技能图鉴', description: '浏览与配置可学习技能', onClick: () => setView('skill_dex') },
+                  { id: 'naruto', icon: '🍥', label: '忍者考试', description: '解锁忍者与战斗能力', onClick: () => setView('naruto_exam') },
+                  { id: 'jutsu_codex', icon: '🌀', label: '忍术图鉴', description: '查阅忍术与战斗规则', onClick: () => setView('jutsu_codex') },
+                  { id: 'fruit_dex', icon: '🍎', label: '恶魔果实', description: '查看果实能力与收集进度', onClick: () => setView('fruit_dex') },
+                ],
+              },
+              {
+                id: 'collection', icon: '📚', title: '图鉴与收藏', description: '查看已发现、已解锁的内容。', items: [
+                  { id: 'pokedex', icon: '📖', label: '精灵图鉴', description: '查看发现记录与属性资料', onClick: () => setView('pokedex') },
+                  { id: 'ultra', icon: <Sparkles size={18}/>, label: '奥特曼图鉴', description: '查看变身器与奥特曼收集', onClick: () => { setUltraResult(null); setView('ultra'); } },
+                  { id: 'kaiju', icon: <Shield size={18}/>, label: '怪兽图鉴', description: '查看怪兽资料与讨伐记录', onClick: () => { setRaidResult(null); setKaijuTab('dex'); setView('kaiju'); } },
+                  { id: 'general_dex', icon: '📜', label: '名将图鉴', description: '查看招募名将与历史资料', badge: kingdomWar?.generalDraws || 0, onClick: () => setView('general_dex') },
+                  { id: 'achievements', icon: '🏅', label: '成就', description: '查看里程碑与奖励', onClick: () => setView('achievements') },
+                  { id: 'card', icon: '📋', label: '训练师资料', description: '查看旅程记录与个人信息', onClick: () => setView('trainer_card') },
+                ],
+              },
+              {
+                id: 'world', icon: '🏡', title: '世界与生活', description: '经营据点、交易与社会关系。', items: [
+                  { id: 'shop', icon: '🛍️', label: '商店', description: '购买道具、装备与补给', onClick: () => setShopMode(true) },
+                  { id: 'gang', icon: '🏴', label: '帮派', description: '参与帮派任务与建设', onClick: () => setView('gang') },
+                  { id: 'housing', icon: '🏠', label: '家园', description: '布置并经营个人空间', onClick: () => setView('housing') },
+                  { id: 'pc', icon: '💻', label: '精灵中心', description: '存放、整理与调换精灵', onClick: () => setPcMode(true) },
+                ],
+              },
+              {
+                id: 'help', icon: '⚙️', title: '帮助与设置', description: '学习操作并调整游戏设置。', items: [
+                  { id: 'guide', icon: '❔', label: '游戏说明', description: '查看系统规则与入门指引', onClick: () => setView('guide') },
+                  { id: 'keyhelp', icon: '⌨️', label: '键盘操作', description: '查看 PC 键位与快捷操作', onClick: () => setShowKeyHelp(true) },
+                  { id: 'settings', icon: '⚙️', label: '设置', description: '调整画面、音效与存档选项', onClick: () => setView('settings') },
+                ],
+              },
+            ]}
+          />
         </div>
 
         {/* 右侧面板 */}
@@ -22777,23 +22783,19 @@ const renderMenu = () => {
       return <span style={{fontSize:size*0.75}}>{item.icon || item.emoji || '📦'}</span>;
     };
 
-    const matchesBagCategory = (item) => {
-      if (bagCategory === '全部') return true;
-      const eff = item.effect || {};
-      const heals = item.type === 'medicine' || !!eff.heal || item.type === 'HP';
-      const ball = item.type === 'ball' || currentCat === 'ball';
-      const evo = item.type === 'evolution' || currentCat === 'stone';
-      const battle = item.type === 'battle' || !!eff.statBoost;
-      if (bagCategory === '回复') return heals;
-      if (bagCategory === '精灵球') return ball;
-      if (bagCategory === '进化') return evo;
-      if (bagCategory === '战斗') return battle;
-      if (bagCategory === '其他') return !heals && !ball && !evo && !battle;
-      return true;
+    const classifyItem = item => {
+      if (currentCat === 'meds') return ({ HP:'体力', PP:'PP', PP_ALL:'PP', STATUS:'异常状态', REVIVE:'复活', BUFF:'强化' })[item.type] || '其他';
+      if (currentCat === 'tm') return TYPES[item.type]?.name || '其他';
+      if (currentCat === 'fruit') return FRUIT_CATEGORY_NAMES[item.category] || '其他';
+      if (item.effect?.heal) return '回复';
+      if (item.effect?.statBoost) return '强化';
+      return '其他';
     };
+    const categories = [...new Set(currentItems.map(classifyItem))];
+    const activeCategory = categories.length > 1 && categories.includes(bagCategory) ? bagCategory : '全部';
     const searchNeedle = (bagSearch || '').trim().toLowerCase();
     const visibleItems = currentItems
-      .filter(matchesBagCategory)
+      .filter(item => activeCategory === '全部' || classifyItem(item) === activeCategory)
       .filter(item => !searchNeedle || (item.name || '').toLowerCase().includes(searchNeedle) || (item.desc || '').toLowerCase().includes(searchNeedle));
 
     return (
@@ -22840,15 +22842,15 @@ const renderMenu = () => {
               </div>
               <label className="inventory-search">
                 <span>🔍</span>
-                <input value={bagSearch} onChange={e=>setBagSearch(e.target.value)} placeholder="搜索名称或效果" />
+                <input type="search" aria-label="搜索名称或效果" value={bagSearch} onChange={e=>setBagSearch(e.target.value)} placeholder="搜索名称或效果" />
               </label>
             </header>
 
-            <div className="inventory-filter-bar">
-                  {['全部','回复','精灵球','进化','战斗','其他'].map(cat => (
-                <button key={cat} type="button" className={`inventory-filter-chip ${bagCategory===cat?'active':''}`} onClick={() => setBagCategory(cat)}>{cat}</button>
+            {categories.length > 1 && <div className="inventory-filter-bar">
+                  {['全部', ...categories].map(cat => (
+                <button key={cat} type="button" aria-pressed={activeCategory===cat} className={`inventory-filter-chip ${activeCategory===cat?'active':''}`} onClick={() => setBagCategory(cat)}>{cat}</button>
                   ))}
-            </div>
+            </div>}
 
             <div className="inventory-grid-wrap">
               {visibleItems.length === 0 ? (
@@ -23802,7 +23804,7 @@ const renderMenu = () => {
       {view === 'training' && renderTraining()}
       {view === 'ultra' && <React.Suspense fallback={<div className="screen" role="status">光之档案读取中...</div>}><UltraScreen state={ultraState} party={party} badges={badges} result={ultraResult} onChange={commitUltraState} onTrial={startUltraTrial} onBack={() => setView('grid_map')} /></React.Suspense>}
       {view === 'kaiju' && <React.Suspense fallback={<div className="screen" role="status">怪兽档案读取中...</div>}><KaijuScreen progress={ultraState.kaiju} raids={ultraState.raids} party={party} badges={badges} gold={gold} today={getLocalDateStr()} initialTab={kaijuTab} result={raidResult} onRaid={startKaijuRaid} onBack={()=>setView('grid_map')}/></React.Suspense>}
-      {view === 'tactics' && <React.Suspense fallback={<div className="screen" role="status">编成读取中...</div>}><TacticsScreen party={party} narutoState={narutoState} fusionState={fusionState} ultraState={ultraState} badges={badges} getMoveCategory={getMoveCategory} renderAvatar={renderAvatar} onBack={()=>setView('grid_map')} onUltra={()=>{setUltraResult(null);setView('ultra');}} onGuide={()=>setView('guide')} onInspect={setViewStatPet} onEquip={openEquipModal} onTraining={()=>setView('training')} onRecall={recallSpeciesMove} onReorder={(uid,delta)=>{if(battle && !battleResultHandledRef.current)return;const next=[...partyRef.current];const from=next.findIndex(p=>p.uid===uid),to=from+delta;if(from<0 || to<0 || to>=next.length)return;[next[from],next[to]]=[next[to],next[from]];partyRef.current=next;setParty(next);}} onBreathing={selectBreathingStyle} onPrepare={(uid,ids)=>{const next=partyRef.current.map(pet=>pet.uid===uid ? {...pet,preparedJutsu:ids} : pet);partyRef.current=next;setParty(next);}}/></React.Suspense>}
+      {view === 'tactics' && <React.Suspense fallback={<div className="screen" role="status">编成读取中...</div>}><TacticsScreen getTypeMod={getTypeMod} dailyChallenge={dailyChallenge} party={party} narutoState={narutoState} fusionState={fusionState} ultraState={ultraState} badges={badges} getMoveCategory={getMoveCategory} renderAvatar={renderAvatar} onBack={()=>setView('grid_map')} onUltra={()=>{setUltraResult(null);setView('ultra');}} onGuide={()=>setView('guide')} onInspect={setViewStatPet} onEquip={openEquipModal} onTraining={()=>setView('training')} onRecall={recallSpeciesMove} onReorder={(uid,delta)=>{if(battle && !battleResultHandledRef.current)return;const next=[...partyRef.current];const from=next.findIndex(p=>p.uid===uid),to=from+delta;if(from<0 || to<0 || to>=next.length)return;[next[from],next[to]]=[next[to],next[from]];partyRef.current=next;setParty(next);}} onBreathing={selectBreathingStyle} onPrepare={(uid,ids)=>{const next=partyRef.current.map(pet=>pet.uid===uid ? {...pet,preparedJutsu:ids} : pet);partyRef.current=next;setParty(next);}}/></React.Suspense>}
       {view === 'world_boss' && renderWorldBoss()}
       {view === 'race' && renderRace()}
       {view === 'naruto_exam' && renderNarutoExam()}
@@ -24598,7 +24600,10 @@ const renderMenu = () => {
               ['WASD / 方向键', '移动'],
               ['空格', '与面前的NPC/地块交互'],
               ['空格 (对话中)', '推进对话'],
-              ['1 ~ 4', '战斗中选择第1~4个技能'],
+              ['M / T / B / 斜杠', '地图、队伍、背包、搜索'],
+              ['1 ~ 4', '当前页技能或双打目标'],
+              ['Q / E', '上一页、下一页技能'],
+              ['Esc', '取消选取或修改首位指令'],
               ['R', '战斗中逃跑（可逃跑的场合）'],
               ['A', '切换自动战斗'],
             ].map(([k,v],i) => (

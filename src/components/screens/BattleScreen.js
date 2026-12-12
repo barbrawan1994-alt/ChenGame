@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { ArrowLeftRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Backpack } from 'lucide-react';
 import { BALLS } from '../../data/items';
@@ -19,7 +19,8 @@ import { FRUIT_RARITY_CONFIG } from '../../data/devilfruits';
 import { GENERAL_RARITY_CONFIG } from '../../data/generals';
 import { getBurstBlock } from '../../utils/battleTactics';
 import { getCombatMoveGroup, getCombatMovePage } from '../../utils/combatMoveMenu';
-import { getEffectiveChakraCost } from '../../utils/combatRules';
+import { hasTacticalOpening } from '../../utils/battleTactics';
+import { getEffectiveChakraCost, struggleMove } from '../../utils/combatRules';
 import { getFruitById } from '../../data/devilfruits';
 import { getGangSkillBonus } from '../../data/gang';
 import { getGangSkills } from '../../data/gang';
@@ -120,10 +121,7 @@ export default function BattleScreen({
   useBattleItem,
   weather
 }) {
-    const [movePageState, setMovePageState] = useState({ key: '', page: 0 });
-    const commandedIndex = battle?.isDouble ? battle.activeIdxs?.[battle.phase === 'double_input_2' ? 1 : 0] : battle?.activeIdx;
-    const commandedUid = battle?.playerCombatStates?.[commandedIndex]?.uid;
-    useEffect(() => { setMovePageState({ key: '', page: 0 }); }, [commandedUid, battleMoveFamily, battle?.phase]);
+    const [movePages, setMovePages] = useState({});
     if (!battle) { return null; }
     if (!Array.isArray(battle.playerCombatStates) || !Array.isArray(battle.enemyParty)) {
       return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '200px', width: '100%', color: '#fff', fontSize: '16px', fontWeight: '600' }}>⏳ 战斗状态恢复中...</div>;
@@ -448,19 +446,28 @@ export default function BattleScreen({
     if (battle.isGym) bgClass = 'bg-city'; else if (battle.isChallenge) bgClass = 'bg-cave'; 
     else { const mapInfo = MAPS.find(m => m.id === battle.mapId); if (mapInfo) { switch (mapInfo.type) { case 'water': bgClass = 'bg-water'; break; case 'fire': bgClass = 'bg-fire'; break; case 'ice': bgClass = 'bg-ice'; break; case 'mountain': case 'rock': case 'ground': bgClass = 'bg-cave'; break; case 'city': case 'steel': case 'electric': bgClass = 'bg-city'; break; case 'ghost': case 'dark': bgClass = 'bg-dark'; break; case 'factory': case 'space': bgClass = 'bg-cave'; break; default: bgClass = 'bg-grass'; break; } } }
     const activeCommandPet = isDoubleBattle ? (doubleCurrentPet || p) : p;
-    const commandMoveCount = activeCommandPet?.combatMoves?.length || 0;
-    const visibleMoveFamily = battleMoveFamily === 'all' || activeCommandPet?.combatMoves?.some(move=>getCombatMoveGroup(move)===battleMoveFamily) ? battleMoveFamily : 'all';
-    const movePageKey = `${activeCommandPet?.uid}:${visibleMoveFamily}:${commandMoveCount}:${battle.phase}`;
-    const movePage = getCombatMovePage(activeCommandPet?.combatMoves, visibleMoveFamily, movePageState.key === movePageKey ? movePageState.page : 0);
-    const setMovePage = page => setMovePageState({ key: movePageKey, page });
-    const playerHpPct = Math.min(100, Math.max(0, Math.round((p.currentHp / Math.max(1, pStats.maxHp)) * 100)));
-    const enemyHpPct = Math.min(100, Math.max(0, Math.round((e.currentHp / Math.max(1, eStats.maxHp)) * 100)));
+    const visibleMoveFamily = activeCommandPet.combatMoves?.length > 4 && activeCommandPet.combatMoves.some(move => getCombatMoveGroup(move) === battleMoveFamily) ? battleMoveFamily : 'all';
+    const movePageKey = `${activeCommandPet.uid ?? battle.playerCombatStates.indexOf(activeCommandPet)}:${visibleMoveFamily}`;
+    const combatMoves = activeCommandPet.combatMoves || [];
+    const exhausted = !combatMoves.some(move => canUseCombatMove(battle, activeCommandPet, move, 'player'));
+    const struggle = struggleMove();
+    const pendingMove = battle.pendingDoubleMove === undefined ? null : exhausted ? struggle : combatMoves[battle.pendingDoubleMove];
+    const commandCount = isDoubleBattle && p2?.currentHp > 0 && p.currentHp > 0 ? 2 : 1;
+    const roundNumber = (battle.turnCount || 0) + 1;
+    const movePage = exhausted ? getCombatMovePage([struggle]) : getCombatMovePage(combatMoves, visibleMoveFamily, movePages[movePageKey] || 0);
+    const setMovePage = page => setMovePages(prev => ({ ...prev, [movePageKey]: page }));
+    const hpPct = (pet, stats) => Math.min(100, Math.max(0, Math.round(pet.currentHp * 100 / Math.max(1, stats.maxHp))));
+    const previewSecond = isDoubleBattle && e2?.currentHp > 0 && battle.targetIdx === battle.enemyActiveIdxs[1];
+    const playerHpPct = activeCommandPet === p2 ? hpPct(p2, p2Stats) : hpPct(p, pStats);
+    const enemyHpPct = previewSecond ? hpPct(e2, e2Stats) : hpPct(e, eStats);
     const battleModeLabel = battle.isPvP ? 'PvP' : isDoubleBattle ? '双打' : battle.isTrainer ? '训练家战' : battle.isGym ? '道馆战' : battle.isBoss ? '首领战' : '野外战';
     const tempoLabel = playerHpPct >= enemyHpPct + 15 ? '优势' : enemyHpPct >= playerHpPct + 15 ? '承压' : '均势';
     const liveDirectiveStatus = getBattleDirectiveStatus(battle);
     const trainerIntelVisible = Boolean(
       battle.trainerTactic || battle.trainerPressure || battle.trainerCoverage || battle.battleDirective,
     );
+    const compactDeck = !trainerIntelVisible && !battle.isPvP && combatMoves.length <= 4;
+    const deckHeight = compactDeck ? (isDoubleBattle ? 276 : 254) : combatMoves.length <= 4 ? 290 : 350;
     const pressureLabel = battle.trainerPressure?.name || (battle.trainerTactic ? '常态压力' : null);
     const coverageTypes = (battle.trainerCoverage?.types || [])
       .map(type => TYPES[type]?.name || type)
@@ -509,10 +516,9 @@ export default function BattleScreen({
     // 战斗主场景
     return (
       <div className={`screen battle-screen pc-battle-screen ${reducedBattleEffects ? 'reduce-battle-motion' : ''}`} style={{
-        '--command-height': 'min(350px, 48dvh)',
-        '--compact-command-height': 'min(330px, 50dvh)',
+        '--command-height': `min(${deckHeight}px, 48dvh)`,
+        '--compact-command-height': `min(${Math.min(deckHeight,330)}px, 50dvh)`,
       }}>
-        {renderEnvironmentOverlay()}
         {battle.activeDomain && (
             <div style={{
                 position:'absolute', top:0, left:0, right:0, bottom:0,
@@ -555,10 +561,11 @@ export default function BattleScreen({
         )}
 
         <div className={`battle-stage-v2 ${bgClass} ${isDoubleBattle ? 'battle-stage-double' : ''}`} style={{position:'relative'}}>
+            {renderEnvironmentOverlay()}
             <BattleImpact event={battleImpact} reduced={reducedBattleEffects}/>
             <button type="button" className="battle-control-pill" style={{top:160}} onClick={()=>setReducedBattleEffects(value=>!value)} aria-pressed={!reducedBattleEffects} aria-label="战斗特效" title={reducedBattleEffects ? '特效：精简' : '特效：完整'}><WandSparkles size={16}/></button>
             <button className="battle-control-pill" onClick={() => setBattleSpeed(s => s >= 3 ? 1 : s + 1)} title="点击切换战斗速度 (1x/2x/3x)" style={{ top: 8 }}>⏩ {battleSpeed}x</button>
-            <button className={autoBattle ? 'battle-control-pill is-on' : 'battle-control-pill'} onClick={() => setAutoBattle(a => !a)} title="自动战斗：开启后AI自动选择最优技能出招" style={{ top: 46 }}>{autoBattle ? '自动中' : '自动'}</button>
+            <button disabled={battle.isPvP || battle.pendingDoubleMove !== undefined} className={autoBattle ? 'battle-control-pill is-on' : 'battle-control-pill'} onClick={() => setAutoBattle(a => !a)} title="自动战斗：开启后AI自动选择最优技能出招" style={{ top: 46 }}>{autoBattle ? '自动中' : '自动'}</button>
             <button className="battle-control-pill" onClick={() => setShowTypeChart(true)} style={{ top: 84 }}>属性表</button>
             <button className="battle-control-pill" onClick={() => setShowKeyHelp(h => !h)} style={{ top: 122, fontSize: '11px' }} title="快捷键: 1-4选技能 R逃跑 A自动">⌨️</button>
             {(battle.sharedPlayerMaxChakra > 0 || battle.sharedPlayerMaxCE > 0) && (
@@ -578,10 +585,6 @@ export default function BattleScreen({
             <div style={{
               position:'absolute', top:8, left:8, zIndex:20, display:'flex', flexDirection:'column', gap:'4px'
             }}>
-              {battle?.turnCount > 0 && <div style={{background:'rgba(0,0,0,0.6)', color:'#81D4FA',
-                border:'1px solid rgba(129,212,250,0.2)', borderRadius:16, padding:'3px 10px', fontSize:11,
-                fontWeight:700, backdropFilter:'blur(4px)', textAlign:'center'
-              }}>R{battle.turnCount}</div>}
               {(achStats.currentWinStreak || 0) >= 3 && <div style={{background:'rgba(0,0,0,0.6)', color: (achStats.currentWinStreak||0) >= 20 ? '#FF5722' : (achStats.currentWinStreak||0) >= 10 ? '#FFB300' : '#81C784',
                 border:'1px solid rgba(255,255,255,0.2)', borderRadius:16, padding:'3px 10px', fontSize:11,
                 fontWeight:700, backdropFilter:'blur(4px)'
@@ -627,19 +630,19 @@ export default function BattleScreen({
                         </span>
                       </div>
                     )}
-                    <div className="battle-double-indicator" title="双打战斗：每回合两只精灵各选一个技能" style={{
+                    <div className="battle-double-indicator" title="每回合为每位在场伙伴选择一次行动" style={{
                       background:'linear-gradient(135deg, rgba(255,152,0,0.92), rgba(255,87,34,0.88))',
                       padding:'4px 12px', borderRadius:14, border:'1px solid rgba(255,255,255,0.25)',
                       color:'#fff', fontSize:11, fontWeight:700, display:'flex', alignItems:'center', gap:6
                     }}>
                       <span>⚔️</span><span>双打</span>
                       <span style={{background:'rgba(255,255,255,0.2)', padding:'1px 6px', borderRadius:8, fontSize:10, fontWeight:700}}>
-                        {(battle.phase === 'input' || battle.phase === 'double_input_2') ? `精灵${(battle.doubleSlot || 0) + 1}行动` : '回合中'}
+                        {(battle.phase === 'input' || battle.phase === 'double_input_2') ? `${battle.phase === 'double_input_2' ? '右' : '左'}位行动` : '回合中'}
                       </span>
                     </div>
                     {battle?.turnCount > 0 && (
                       <div style={{ background:'rgba(0,0,0,0.55)', color:'#81D4FA', border:'1px solid rgba(129,212,250,0.25)', borderRadius:14, padding:'4px 10px', fontSize:11, fontWeight:700 }}>
-                        R{battle.turnCount}
+                        R{roundNumber}
                       </div>
                     )}
                     {(achStats.currentWinStreak || 0) >= 3 && (
@@ -748,14 +751,11 @@ export default function BattleScreen({
                     {/* 敌方精灵 */}
                     <div
                       className={`sprite-wrapper enemy-sprite-wrapper ${e.fruitTransformed ? 'fruit-transformed' : ''}`}
+                      data-targeted={isDoubleBattle && e.currentHp > 0 && battle.targetIdx === battle.enemyActiveIdxs?.[0]}
                       style={{
                         position: 'relative',
                         marginRight: '10px',
                         ...(isDoubleBattle ? {
-                          border: battle.targetIdx === battle.enemyActiveIdxs?.[0] ? '3px solid #FFD54F' : '2px solid transparent',
-                          borderRadius: '12px',
-                          boxSizing: 'border-box',
-                          boxShadow: battle.targetIdx === battle.enemyActiveIdxs?.[0] ? '0 0 0 4px rgba(255,213,79,0.18), 0 0 24px rgba(255,213,79,0.45)' : 'none',
                           cursor: battle.pendingDoubleMove !== undefined && e.currentHp > 0 ? 'pointer' : undefined,
                         } : {}),
                       }}
@@ -869,12 +869,9 @@ export default function BattleScreen({
                     </div>
                     <div
                       className="sprite-wrapper"
+                      data-targeted={e2.currentHp > 0 && battle.targetIdx === battle.enemyActiveIdxs?.[1]}
                       style={{
                         position:'relative',
-                        border: `3px solid ${battle.targetIdx === battle.enemyActiveIdxs?.[1] ? '#FFD54F' : 'transparent'}`,
-                        borderRadius:'12px',
-                        boxSizing:'border-box',
-                        boxShadow: battle.targetIdx === battle.enemyActiveIdxs?.[1] ? '0 0 0 4px rgba(255,213,79,0.18), 0 0 24px rgba(255,213,79,0.45)' : 'none',
                         cursor: battle.pendingDoubleMove !== undefined && e2.currentHp > 0 ? 'pointer' : undefined,
                       }}
                       onClick={() => {
@@ -1111,7 +1108,7 @@ export default function BattleScreen({
             <div className="battle-command-topline">
               <div>
                 <span>{battleModeLabel}</span>
-                <strong>R{(battle.turnCount || 0)+1}</strong>
+                <strong>R{roundNumber}</strong>
               </div>
               <div>
                 <span>行动</span>
@@ -1155,13 +1152,13 @@ export default function BattleScreen({
             {(battle.phase === 'input' || battle.phase === 'input_p1' || battle.phase === 'double_input_2') ? (
               <div className="battle-command-body">
                 <div className="battle-move-pane">
-                    <CombatFamilyTabs moves={activeCommandPet?.combatMoves || []} family={visibleMoveFamily} onChange={setBattleMoveFamily}/>
-                    <nav className="battle-move-pagination" aria-label="技能分页">
+                    {!exhausted && combatMoves.length > 4 && <CombatFamilyTabs moves={combatMoves} family={visibleMoveFamily} onChange={setBattleMoveFamily}/>}
+                    {movePage.pages > 1 && <nav className="battle-move-pagination" aria-label="技能分页">
                       <span>{activeCommandPet?.name} · {movePage.total} 个招式</span>
-                      <button type="button" aria-label="上一页技能" title="上一页技能" disabled={movePage.page === 0} onClick={() => setMovePage(movePage.page - 1)}><ChevronLeft size={16}/></button>
+                      <button type="button" data-move-page="prev" aria-label="上一页技能" title="上一页技能 (Q)" disabled={movePage.page === 0} onClick={() => setMovePage(movePage.page - 1)}><ChevronLeft size={16}/></button>
                       <output aria-live="polite">{movePage.page + 1} / {movePage.pages}</output>
-                      <button type="button" aria-label="下一页技能" title="下一页技能" disabled={movePage.page === movePage.pages - 1} onClick={() => setMovePage(movePage.page + 1)}><ChevronRight size={16}/></button>
-                    </nav>
+                      <button type="button" data-move-page="next" aria-label="下一页技能" title="下一页技能 (E)" disabled={movePage.page === movePage.pages - 1} onClick={() => setMovePage(movePage.page + 1)}><ChevronRight size={16}/></button>
+                    </nav>}
                     {battle.isPvP && (
                         <div style={{textAlign:'center', background: '#2196F3', color:'#fff', fontWeight:'bold', padding:'4px', fontSize:'11px', flexShrink: 0, borderRadius:'6px', margin:'0 0 4px'}}>
                             🎮 PvP对战 · 对手由AI控制
@@ -1169,10 +1166,10 @@ export default function BattleScreen({
                     )}
                     {isDoubleBattle && (
                         <div className="battle-double-step">
-                          <span>指令 {battle.phase==='double_input_2' ? '2' : '1'}/2</span>
+                          <span>指令 {battle.phase==='double_input_2' && commandCount === 2 ? 2 : 1}/{commandCount}</span>
                           <span>
                             {battle.pendingDoubleMove !== undefined
-                              ? '攻击目标待确认'
+                              ? `${pendingMove?.name || '攻击'} · 选择目标`
                               : doubleCurrentPet?.name || p?.name}
                           </span>
                         </div>
@@ -1181,27 +1178,26 @@ export default function BattleScreen({
                     {isDoubleBattle && battle.pendingDoubleMove !== undefined && (() => {
                       const aliveEnemies = (battle.enemyActiveIdxs || []).filter(idx => battle.enemyParty?.[idx]?.currentHp > 0);
                       return (
-                        <div className="battle-target-options" style={{display:'flex', gap:'8px', justifyContent:'center', margin:'0 0 8px', flexWrap:'wrap'}}>
-                          {aliveEnemies.map(eIdx => {
+                        <div className="battle-target-options">
+                          {aliveEnemies.map((eIdx, position) => {
                             const ep = battle.enemyParty[eIdx];
+                            const mod = (pendingMove?.p ?? pendingMove?.power) > 0 && !isDarkMoon ? getMoveTypeMultiplier(pendingMove, ep, battle) : null;
+                            const health = hpPct(ep, getStats(ep, ep.stages, ep.status));
+                            const previewTarget = () => setBattle(prev => prev && prev.targetIdx !== eIdx ? { ...prev, targetIdx: eIdx } : prev);
                             return (
-                              <button key={eIdx} onMouseEnter={() => setBattle(prev => prev ? { ...prev, targetIdx: eIdx } : null)} onClick={() => {
+                              <button key={eIdx} data-battle-target={position} data-preview={battle.targetIdx === eIdx} data-advantage={mod === null ? 'hidden' : mod > 1 ? 'strong' : mod < 1 ? 'weak' : 'even'} aria-keyshortcuts={String(position + 1)} onMouseEnter={previewTarget} onFocus={previewTarget} onClick={() => {
                                 const mi = battle.pendingDoubleMove;
                                 setBattle(prev => ({ ...prev, pendingDoubleMove: undefined, targetIdx: eIdx }));
                                 executeDoubleTurn(mi, eIdx);
-                              }} style={{
-                                flex:1, minWidth:'100px', maxWidth:'200px', padding:'10px 12px', borderRadius:'12px',
-                                background:'linear-gradient(135deg, #E53935, #FF7043)', color:'#fff', border:'2px solid rgba(255,255,255,0.3)',
-                                fontWeight:'bold', fontSize:'13px', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', gap:'6px',
-                                boxShadow:'0 2px 8px rgba(229,57,53,0.4)', transition:'transform 0.15s'
                               }}>
-                                <span>🎯</span>
-                                <span>{ep.name}</span>
-                                <span style={{fontSize:'10px', opacity:0.8}}>Lv.{ep.level}</span>
+                                <kbd>{position + 1}</kbd>
+                                <span>{position === 0 ? '左' : '右'} · {ep.name}</span>
+                                <small>HP {health}%</small>
+                                {mod !== null && <strong>{mod === 0 ? '免疫' : `×${Number(mod.toFixed(2))}`}</strong>}
                               </button>
                             );
                           })}
-                          <button onClick={() => setBattle(prev => ({ ...prev, pendingDoubleMove: undefined }))} style={{
+                          <button data-cancel-target onClick={() => setBattle(prev => ({ ...prev, pendingDoubleMove: undefined }))} style={{
                             padding:'8px 16px', borderRadius:'10px', background:'rgba(255,255,255,0.1)', color:'#aaa',
                             border:'1px solid rgba(255,255,255,0.2)', fontSize:'12px', cursor:'pointer'
                           }}>取消</button>
@@ -1231,7 +1227,7 @@ export default function BattleScreen({
                     })()}
                     {/* 技能网格 - 占满上方空间 */}
                     {(!isDoubleBattle || battle.pendingDoubleMove === undefined) && (
-                    <div className="battle-move-grid" aria-label="可用技能">
+                    <div className="battle-move-grid" aria-label="可用技能" style={{'--visible-moves': Math.max(2, movePage.entries.length)}}>
                             {(() => {
                                 const selectedPreviewEnemyIdx = isDoubleBattle
                                   && Number.isInteger(battle.targetIdx)
@@ -1265,7 +1261,7 @@ export default function BattleScreen({
                                     }
                                     const movePower = m.p ?? m.power ?? 0;
                                     const forecastTarget = isSelfTargetingCombatMove(m) ? activeCommandPet : activeEnemy;
-                                    const forecast = buildMoveForecast({
+                                    const forecast = isDarkMoon && movePower > 0 ? {label: '属性未知'} : buildMoveForecast({
                                       multiplier: activeEnemy && movePower > 0
                                         ? getMoveTypeMultiplier(m, activeEnemy, battle)
                                         : 1,
@@ -1279,7 +1275,9 @@ export default function BattleScreen({
                                     <EnhancedMoveButton
                                         key={i}
                                         forecast={forecast}
+                                        opening={!isDarkMoon && movePower > 0 && forecast.kind !== 'immune' && hasTacticalOpening(activeEnemy, battle, activeCommandPet, m)}
                                         move={{
+                                            isStruggle: m.isStruggle,
                                             t: m.t || 'NORMAL',
                                             name: m.name,
                                             power: movePower,
@@ -1304,7 +1302,7 @@ export default function BattleScreen({
                                             } else if (isDoubleBattle) {
                                               const aliveEnemies = (battle.enemyActiveIdxs || []).filter(idx => battle.enemyParty?.[idx]?.currentHp > 0);
                                               if (aliveEnemies.length > 1 && !isSelfTargetingCombatMove(m)) {
-                                                const defT = aliveEnemies[0];
+                                                const defT = aliveEnemies.includes(battle.targetIdx) ? battle.targetIdx : aliveEnemies[0];
                                                 setBattle(prev => ({ ...prev, pendingDoubleMove: i, targetIdx: defT }));
                                               } else if (aliveEnemies.length >= 1) {
                                                 executeDoubleTurn(i, aliveEnemies[0]);
@@ -1316,7 +1314,7 @@ export default function BattleScreen({
                                                 executeTurn(i);
                                             }
                                         }}
-                                    disabled={!canUseCombatMove(battle, cp, m, 'player')}
+                                    disabled={!m.isStruggle && !canUseCombatMove(battle, cp, m, 'player')}
                                         disabledReason={moveDisabledReason}
                                         index={visibleIndex}
                                     />
@@ -1386,7 +1384,7 @@ export default function BattleScreen({
                     {/* 独立操作区，不参与技能网格的高度分配。 */}
                         {!battle.isPvP ? (
                         <div className="battle-action-list" aria-label="其他行动">
-                            <button type="button" className="action-btn-h" onClick={()=>executeTurn(-10)} title="优先级+2，本回合下一次直接伤害减半"><Shield size={16}/>防御</button>
+                            <button type="button" className="action-btn-h" onClick={()=>executeTurn(-10)} title="优先级+2，本回合首次直接伤害减半。成功减伤后，攻击者露出可反击的破绽（下一击增伤20%）"><Shield size={16}/>防御</button>
                             <button className="action-btn-h btn-catch" onClick={() => { setShowBallMenu(true); setBattleBagTab('balls'); }} disabled={isDoubleBattle || battle.type === 'ultra_trial'} title={battle.type === 'ultra_trial' ? '模拟试炼禁用道具' : isDoubleBattle ? '双打模式中无法使用背包' : ''}><Backpack size={16} aria-hidden="true" />背包</button>
                             <button className="action-btn-h btn-switch" onClick={() => setBattle(prev => ({...prev, showSwitch: true}))} disabled={p.activeVow?.sacrifice?.noSwitch || isDoubleBattle} title={isDoubleBattle ? '双打模式中无法交换' : ''}><ArrowLeftRight size={16} aria-hidden="true" />交换</button>
                             {battle.type === 'ultra_trial' && <button type="button" className="action-btn-h" onClick={handleDefeat} title={battle._kaijuRaid ? '撤退会损失出征押金' : ''}><LogOut size={16} />{battle._kaijuRaid ? '撤退讨伐' : '结束试炼'}</button>}
@@ -1402,7 +1400,7 @@ export default function BattleScreen({
                             {(() => { const cp = isDoubleBattle ? (doubleCurrentPet || p) : p; return (cp.maxCE > 0 || (cp.maxChakra || 0) > 0) ? <button className="action-btn-h" style={{background:'linear-gradient(135deg,#7B1FA2,#E040FB)'}} onClick={executeChargeCE}>蓄力</button> : null; })()}
                             {(() => { const cp = isDoubleBattle ? (doubleCurrentPet || p) : p; const availableCE = getBattleResourceValue(battle, cp, 'player', 'ce'); return cp.hasDomain && !cp.usedDomain && battle.activeDomain?.ownerSide !== 'player' ? <button className="action-btn-h" style={{background:'linear-gradient(135deg,#BF360C,#FF6D00)'}} onClick={executeDomainExpansion} disabled={availableCE < (DOMAINS[cp.domainType]?.ceCost||999)}>{battle.activeDomain?.ownerSide === 'enemy' ? '领域对撞' : '领域'}</button> : null; })()}
                             {(() => { const cp = isDoubleBattle ? (doubleCurrentPet || p) : p; return cp.maxCE > 0 && !cp.activeVow ? <button className="action-btn-h" style={{background:'linear-gradient(135deg,#1A237E,#42A5F5)'}} onClick={() => setVowModal(true)}>缚誓</button> : null; })()}
-                            {(() => { const cp = isDoubleBattle ? (doubleCurrentPet || p) : p; const available = getBattleResourceValue(battle, cp, 'player', 'chakra'); const cost = Math.floor((cp.maxChakra || 1) * BIJUU_TRANSFORM_COST_PCT); return cp.bijuuData && !cp.bijuuUsed && !cp.bijuuTransformed && !cp.fruitTransformed && !cp.ultraTransformed ? <button className="action-btn-h" style={{background:'linear-gradient(135deg,#FF6F00,#FF8F00)', opacity: available >= cost ? 1 : 0.5}} onClick={executeBijuuTransform} disabled={available < cost}>🦊尾兽化</button> : null; })()}
+                            {(() => { const cp = isDoubleBattle ? (doubleCurrentPet || p) : p; const available = getBattleResourceValue(battle, cp, 'player', 'chakra'); const cost = Math.floor((cp.maxChakra || 1) * BIJUU_TRANSFORM_COST_PCT); return cp.bijuuData && !cp.bijuuUsed && !cp.bijuuTransformed && !cp.fruitTransformed && !cp.ultraTransformed ? <button className="action-btn-h" style={{background:'linear-gradient(135deg,#FF6F00,#FF8F00)', opacity: available >= cost ? 1 : 0.5}} onClick={executeBijuuTransform} title={getBurstBlock(battle) || (available < cost ? '查克拉不足' : '尾兽化')} disabled={available < cost || !!getBurstBlock(battle)}>🦊尾兽化</button> : null; })()}
                             {(() => { const cp = isDoubleBattle ? (doubleCurrentPet || p) : p; if (!cp.ultraHeroId) return null; const reason = getUltraTransformBlock(battle, cp); return <button type="button" className="action-btn-h" style={{background:cp.ultraTransformed ? '#286657' : '#91394c'}} disabled={!!reason} title={reason || `使用${getUltraDevice(cp.ultraHeroId)?.name} · ${ULTRA_BY_ID[cp.ultraHeroId]?.name} · 三回合光能，必杀后解除`} onClick={executeUltraTransform}><Sparkles size={15} />{cp.ultraTransformed ? `光能 ${cp.ultraTurnsLeft}` : battle.ultraUsed ? '本场已用' : '使用变身器'}</button>; })()}
                             {!isDoubleBattle && (() => {
                               const ap = battle.playerCombatStates?.[battle.activeIdx];

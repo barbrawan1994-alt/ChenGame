@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Search, Compass, Swords, Medal, Castle, Mountain, Home } from 'lucide-react';
+import { assessCoverage, dungeonAccess, regionGate } from '../../utils/expedition';
 import _ from 'lodash';
 import { ALL_FACTION_IDS } from '../../data/kingdom';
 import { applyDefection } from '../../data/kingdom';
@@ -138,6 +140,7 @@ export default function WorldMapScreen({
   getMapEcology,
   getRankPerkEffects,
   getStats,
+  getTypeMod,
   getTodayEcoEvent,
   gold,
   goldRef,
@@ -191,47 +194,32 @@ export default function WorldMapScreen({
   updateAchStat,
   view
 }) {
-    // ... (原有的 enterDungeon 逻辑保持不变) ...
-    // 副本冷却检查（每个副本3场战斗后需等5分钟冷却）
-    const checkDungeonCooldown = (dungeonId) => {
-      const cd = dungeonCooldowns[dungeonId];
-      if (!cd) return true;
-      if (cd.count >= 3) {
-        const elapsed = Date.now() - cd.lastTime;
-        if (elapsed < 5 * 60 * 1000) {
-          const remMs = 5 * 60 * 1000 - elapsed;
-          const remMin = Math.floor(remMs / 60000);
-          const remSec = Math.ceil((remMs % 60000) / 1000);
-          showMapToast('⏰', '副本冷却', `请等待 ${remMin > 0 ? remMin + '分' : ''}${remSec}秒`, 2000);
-          return false;
-        }
-        setDungeonCooldowns(prev => ({ ...prev, [dungeonId]: { count: 0, lastTime: Date.now() } }));
-      }
-      return true;
-    };
+    const [filter, setFilter] = useState('all');
+    const [query, setQuery] = useState('');
+    const [now, setNow] = useState(Date.now);
+    useEffect(() => {
+      setFilter('all');
+      setQuery('');
+      if (mapTab !== 'dungeons') return;
+      setNow(Date.now());
+      const timer = setInterval(() => setNow(Date.now()), 1000);
+      return () => clearInterval(timer);
+    }, [mapTab]);
     const recordDungeonEntry = (dungeonId) => {
       setDungeonCooldowns(prev => {
-        const cd = prev[dungeonId] || { count: 0, lastTime: Date.now() };
-        return { ...prev, [dungeonId]: { count: cd.count + 1, lastTime: Date.now() } };
+        const count = prev[dungeonId]?.count || 0;
+        return { ...prev, [dungeonId]: { count: count >= 3 ? 1 : count + 1, lastTime: Date.now() } };
       });
     };
 
     const enterDungeon = (dungeon) => {
-      if (!party || party.length === 0 || !party[0]) { showMapToast('❌', '提示', '⛔ 队伍中没有精灵！', 1500); return; }
-      if (!party.some(p => p && p.currentHp > 0)) { showMapToast('❌', '提示', '⛔ 所有精灵都已晕厥！', 1500); return; }
-      if (dungeon.tagRestriction) {
-        const tagCheck = checkTagRestriction(party, dungeon.tagRestriction);
-        if (!tagCheck.allowed) {
-          showMapToast('⛔', '无法进入', tagCheck.reason || '队伍不符合副本要求', 2500);
-          return;
-        }
-        if (tagCheck.rule?.hint) showMapToast('ℹ️', '副本提示', tagCheck.rule.hint, 2000);
-      }
+      const tagCheck = dungeon.tagRestriction ? checkTagRestriction(party, dungeon.tagRestriction) : null;
+      const access = dungeonAccess(dungeon, party, badges.length, gold, dungeonCooldowns[dungeon.id], tagCheck);
+      if (access.reason) { showMapToast('⛔', '无法进入', access.reason, 2500); return; }
+      if (tagCheck?.rule?.hint) showMapToast('ℹ️', '副本提示', tagCheck.rule.hint, 2000);
+      if (access.remaining) { showMapToast('⏰', '副本冷却', `请等待 ${access.remaining}`, 2000); return; }
       // --- 狩猎地带 (最高门槛, 最好奖励) ---
       if (dungeon.id === 'safari_zone') {
-        if (party[0].level < 85) { showMapToast('❌', '提示', '⛔ 首发精灵等级需达到 Lv.85', 1500); return; }
-        if (badges.length < 10) { showMapToast('⛔', '权限不足', `徽章 ${badges.length}/10`, 1500); return; }
-        if (!checkDungeonCooldown('safari_zone')) return;
         if (dungeonEntryLockRef.current) {
           showMapToast('⏳', '正在进入', '副本正在准备中', 1200);
           return;
@@ -256,26 +244,8 @@ export default function WorldMapScreen({
         return;
       }
 
-      // 基础门槛检查
-      if (party[0].level < dungeon.recLvl) { showMapToast('⛔', '等级不足', `需要首发 Lv.${dungeon.recLvl}`, 1500); return; }
-
-      // 徽章门槛
-      const reqBadges = dungeon.reqBadges || { gold: 2, exp: 1, stone: 5, stat: 5, gold_pro: 6, shiny_hunt: 8, infinity: 10, hyakki: 10 }[dungeon.type] || 0;
-      if (badges.length < reqBadges) { showMapToast('⛔', '徽章不足', `需要 ${reqBadges} 枚 · 当前 ${badges.length}`, 1500); return; }
-
-      // 特殊限制
-      if (dungeon.restriction === 'min_lvl_60') { if (party.some(p => p.level < 60)) { showMapToast('❌', '提示', '⛔ 队伍中所有精灵必须 ≥ Lv.60', 1500); return; } }
-      if (dungeon.restriction === 'solo_run') { if (party.length > 1) { showMapToast('❌', '提示', '⛔ 英雄试炼只能携带 1 只精灵', 1500); return; } }
-      if (dungeon.restriction === 'lucky_nature') { const lucky = ['naive', 'hasty', 'quirky', 'serious', 'hardy', 'jolly', 'timid', 'modest', 'adamant', 'bold']; if (!lucky.includes(party[0].nature)) { showMapToast('❌', '提示', '⛔ 首发精灵性格必须是幸运类(天真/急躁/浮躁/严肃/努力/开朗/胆小/内敛/固执/大胆)', 1500); return; } }
-
-      if (dungeon.type === 'ragnarok' && party[0].level < 95) { showMapToast('❌', '提示', '⛔ 诸神黄昏要求首发精灵 Lv.95 以上！', 1500); return; }
-      if (dungeon.type === 'double' && party.filter(p => p.currentHp > 0).length < 2) { showMapToast('⚠️', '提示', '双打擂台需要至少2只存活的精灵！', 1500); return; }
-
-      if (!checkDungeonCooldown(dungeon.id)) return;
-
       if (dungeon.restriction === 'entry_fee') {
-        const fee = 5000 + badges.length * 500;
-        if (gold < fee) { showMapToast('💰', '金币不足', `需要 ${fee} 金币`, 1500); return; }
+        const fee = access.fee;
         setConfirmModal({ title:'🎫 入场确认', msg:`支付 ${fee} 金币入场？`, onOk: () => {
           if (dungeonEntryLockRef.current) return;
           if (goldRef.current < fee) {
@@ -394,7 +364,6 @@ export default function WorldMapScreen({
       }
       // --- 百鬼夜行 (多波连战) ---
       else if (dungeon.type === 'hyakki') {
-        if (party[0].level < 80) { showMapToast('❌', '提示', '⛔ 等级不足！ 百鬼夜行要求首发精灵 Lv.80 以上。', 1500); return; }
         showMapToast('ℹ️', '提示', '👹 百鬼夜行开始！ 强大的咒灵将向你袭来！', 2000);
         const hyLv = Math.max(75, Math.min(98, party[0].level - 2));
         started = startDungeonBattle({ id: 998, name: '百鬼夜行', lvl: [hyLv - 5, hyLv + 5], pool: [92, 93, 94, 130, 144, 146], drop: 3000 + (hyLv - 75) * 100, dungeonId: 'hyakki_yako' }, 'boss');
@@ -471,9 +440,35 @@ export default function WorldMapScreen({
       { id: 'sects', icon: '🏔️', label: '门派顶峰', hint: '修行挑战', color: '#14b8a6' },
       { id: 'housing', icon: '🏡', label: '精灵家园', hint: '生活系统', color: '#a78bfa' },
     ];
-    const clearedMapCount = MAPS.filter(m => badges.includes(m.badge)).length;
+    const tabIcons = { maps: Compass, dungeons: Swords, challenges: Medal, kingdom: Castle, sects: Mountain, housing: Home };
+    const clearedMapCount = MAPS.filter(m => m.badge && badges.includes(m.badge)).length;
     const alivePartyCount = party.filter(p => p && p.currentHp > 0).length;
     const leadLevel = party[0]?.level || 1;
+    const caught = useMemo(() => new Set(caughtDex), [caughtDex]);
+    const term = query.trim().toLowerCase();
+    const regions = useMemo(() => {
+      if (mapTab !== 'maps') return [];
+      const byId = new Map(POKEDEX.map(p => [p.id, p]));
+      return MAPS.map((map, index) => {
+        const pool = [...new Set(map.pool || [])];
+        const lockReason = regionGate(map, MAPS[index - 1], badges, completedChallenges, kingdomWar);
+        const targets = pool.map(id => byId.get(id)).filter(Boolean);
+        const coverage = lockReason ? null : assessCoverage(party, targets, (type, target) => getTypeMod(type, target, {}));
+        return { map, pool, lockReason, coverage };
+      });
+    }, [mapTab, party, badges, completedChallenges, kingdomWar, getTypeMod]).filter(({ map, pool, lockReason }) => {
+      if (!`${map.name} ${map.gymName || ''}`.toLowerCase().includes(term)) return false;
+      if (filter === 'all') return true;
+      if (lockReason || !alivePartyCount) return false;
+      if (filter === 'collect') return pool.some(id => !caught.has(id));
+      if (filter === 'fit') return party[0]?.currentHp > 0 && map.lvl && leadLevel >= map.lvl[0] - 3 && leadLevel <= map.lvl[1] + 5;
+      return true;
+    });
+    const dungeons = mapTab === 'dungeons' ? [...DUNGEONS, HYAKKI_DUNGEON, ...EXTRA_DUNGEONS].map(d => {
+      const tagRule = d.tagRestriction ? checkTagRestriction(party, d.tagRestriction) : null;
+      return { d, tagRule, access: dungeonAccess(d, party, badges.length, gold, dungeonCooldowns[d.id], tagRule, now) };
+    }).filter(({ d, access }) => (filter === 'all' || access.ready) && `${d.name} ${d.desc} ${(d.rewards || []).map(r => r.text).join(' ')}`.toLowerCase().includes(term)) : [];
+    const resultCount = mapTab === 'maps' ? regions.length : dungeons.length;
 
     return (
       <div className="screen map-screen world-map-screen-redesign" style={{minHeight:'100vh', overflow:'auto'}}>
@@ -511,11 +506,12 @@ export default function WorldMapScreen({
             <div className="world-map-tab-shell">
               {worldMapTabs.map(tab => {
                 const isActive = mapTab === tab.id || (tab.id === 'sects' && view === 'sect_summit');
+                const Icon = tabIcons[tab.id];
                 return (
                   <button key={tab.id} onClick={() => { if (tab.id === 'sects') setView('sect_summit'); else if (tab.id === 'housing') setView('housing'); else { setMapTab(tab.id); if (view === 'sect_summit') setView('world_map'); } }}
                     className={isActive ? 'world-map-tab-btn is-active' : 'world-map-tab-btn'}
                     style={{ '--tab-color': tab.color }}>
-                    <span className="world-map-tab-icon">{tab.icon}</span>
+                    <span className="world-map-tab-icon"><Icon size={20}/></span>
                     <span>
                       <strong>{tab.label}</strong>
                       <small>{tab.hint}</small>
@@ -526,8 +522,19 @@ export default function WorldMapScreen({
             </div>
           </div>
 
+        {(mapTab === 'maps' || mapTab === 'dungeons') && <>
+          <div className="expedition-tools">
+            <label><Search size={16}/><input type="search" aria-label="搜索目的地" placeholder={mapTab === 'maps' ? '区域或馆主' : '秘境或奖励'} value={query} onChange={e => setQuery(e.target.value)}/></label>
+            <div role="group" aria-label="路线筛选">
+              {Object.entries({ all: '全部', ready: '可进入', ...(mapTab === 'maps' ? { fit: '适合首发', collect: '待收集' } : {}) }).map(([id, label]) =>
+                <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}
+            </div>
+            <output>{resultCount} 处</output>
+          </div>
+          {!resultCount && <div className="expedition-empty">没有匹配的目的地 <button type="button" onClick={() => { setQuery(''); setFilter('all'); }}>查看全部</button></div>}
+        </>}
         {/* 支线剧情选择 */}
-        {mapTab === 'maps' && (() => {
+        {mapTab === 'maps' && !term && filter === 'all' && (() => {
           const availableLines = SIDE_STORY_LINES.filter(l => badges.length >= l.unlockBadges);
           if (availableLines.length === 0) return null;
 
@@ -608,7 +615,7 @@ export default function WorldMapScreen({
         })()}
 
         {/* 火影忍者剧情 */}
-        {mapTab === 'maps' && badges.length >= 3 && (() => {
+        {mapTab === 'maps' && !term && filter === 'all' && badges.length >= 3 && (() => {
           const cleared = NARUTO_STORY_CHAPTERS.filter(ch => (narutoState?.storyProgress || {})[ch.id]?.cleared).length;
           const total = NARUTO_STORY_CHAPTERS.length;
           const hasNew = NARUTO_STORY_CHAPTERS.some(ch => badges.length >= ch.badgeReq && !(narutoState?.storyProgress || {})[ch.id]?.cleared);
@@ -633,47 +640,12 @@ export default function WorldMapScreen({
         })()}
 
         {/* 地图网格 */}
-        <div className="map-grid-container world-map-grid" style={{display: mapTab==='maps'?'grid':'none'}}>
-          {MAPS.map((m, index) => {
+        {mapTab === 'maps' && <div className="map-grid-container world-map-grid" style={{display:'grid'}}>
+          {regions.map(({ map: m, lockReason, coverage, pool }) => {
             const isCleared = badges.includes(m.badge);
             const mapWeatherKey = mapWeathers[m.id] || 'CLEAR';
             const mapWeatherInfo = WEATHERS[mapWeatherKey];
-            
-            let isLocked = false;
-            let lockReason = "";
-            
-            // 都城地图：本国直接开放，敌方需攻城战胜利
-            if (m.isCapital) {
-              if (!kingdomWar.faction) { isLocked = true; lockReason = '需加入国战阵营后开放'; }
-              else if (m.capitalFaction !== kingdomWar.faction) {
-                const hasSiegeWin = (Array.isArray(kingdomWar.capitalSiegeWins) ? kingdomWar.capitalSiegeWins : []).some(w => w.target === m.capitalFaction && w.season === kingdomWar.season);
-                if (!hasSiegeWin) { isLocked = true; lockReason = `需在国战·都城中发起攻城战并胜利`; }
-              }
-            }
-            // 中立争夺城池：加入任意阵营即可探索
-            else if (m.isContested) {
-              if (!kingdomWar.faction) { isLocked = true; lockReason = '需加入国战阵营后开放'; }
-            }
-            else if (m.id === 99) {
-                if (completedChallenges.includes('ECLIPSE_HQ_CLEARED')) {
-                    return (
-                        <div key={m.id} className="map-card-pro theme-bg-locked" style={{filter:'grayscale(1)', opacity:0.5, cursor:'not-allowed'}}>
-                            <div className="map-lock-mask">
-                                <div style={{fontSize:'32px', marginBottom:'6px'}}>🏚️</div>
-                                <div style={{fontSize:'13px'}}>日蚀要塞 (已摧毁)</div>
-                            </div>
-                        </div>
-                    );
-                }
-                if (badges.length < 8) { isLocked = true; lockReason = `需收集 8 枚徽章 (当前${badges.length}枚)`; }
-            } else if (m.unlockBadges) {
-              if (badges.length < m.unlockBadges) { isLocked = true; lockReason = `需收集 ${m.unlockBadges} 枚徽章 (当前${badges.length}枚)`; }
-            } else if (index > 0) {
-              const prevMap = MAPS[index - 1];
-              if (m.id === 9 && !completedChallenges.includes('ECLIPSE_HQ_CLEARED')) { isLocked = true; lockReason = "需摧毁【日蚀要塞】"; }
-              else if (!badges.includes(prevMap.badge)) { isLocked = true; lockReason = `需通关【${prevMap.name}】`; }
-            }
-
+            const isLocked = Boolean(lockReason);
             const themeClass = `theme-bg-${m.type}`;
             const isContestedActive = m.isContested;
             const contestOwner = isContestedActive ? kingdomWar.territories?.[m.id]?.owner : null;
@@ -686,8 +658,8 @@ export default function WorldMapScreen({
             const diff = pLv - mapMid;
             const diffColor = diff < -15 ? '#ef4444' : diff < -5 ? '#f59e0b' : diff < 10 ? '#22c55e' : '#60a5fa';
             const diffLabel = diff < -15 ? '危险' : diff < -5 ? '挑战' : diff < 10 ? '适中' : '轻松';
-            const caughtInMap = m.pool?.length ? m.pool.filter(pid => caughtDex.includes(pid)).length : 0;
-            const mapDexTotal = m.pool?.length || 0;
+            const caughtInMap = pool.filter(pid => caught.has(pid)).length;
+            const mapDexTotal = pool.length;
             const mapDexPct = mapDexTotal ? Math.round(caughtInMap / mapDexTotal * 100) : 0;
             const mapDexColor = mapDexPct >= 100 ? '#ffd54f' : mapDexPct >= 50 ? '#22c55e' : '#8fd8ff';
 
@@ -778,6 +750,9 @@ export default function WorldMapScreen({
                   })()}
                 </div>
 
+                {coverage?.total > 0 && <div className="expedition-match" title={`队伍基础攻击招式对区域精灵的属性优势。${coverage.gaps.length ? `未覆盖：${coverage.gaps.map(p => p.name).join('、')}` : '已全部覆盖'}`}>
+                  <span>克制 {coverage.count}/{coverage.total}</span><strong>{coverage.lead ? `首发建议 · ${coverage.lead.nickname || coverage.lead.name}` : '缺少克制招式'}</strong>
+                </div>}
                 {mapDexTotal > 0 && (
                   <div className="world-region-card__progress" aria-label={`图鉴进度 ${mapDexPct}%`}>
                     <span style={{ width: `${mapDexPct}%`, background: mapDexColor }} />
@@ -838,17 +813,17 @@ export default function WorldMapScreen({
               </article>
             );
           })}
-        </div>
+        </div>}
 
         {/* --- 秘境探险 --- */}
-        <div className="world-dungeons" style={{display: mapTab==='dungeons'?'block':'none', padding:'0 4px', paddingBottom:'40px'}}>
+        {mapTab === 'dungeons' && <div className="world-dungeons" style={{ padding:'0 4px', paddingBottom:'40px'}}>
           {[
             { tier: 1, title: '初阶秘境', subtitle: '适合刚起步的训练师', gradient: 'linear-gradient(135deg, #43A047, #66BB6A)', icon: '🌿' },
             { tier: 2, title: '进阶秘境', subtitle: '实力经受考验的舞台', gradient: 'linear-gradient(135deg, #1976D2, #42A5F5)', icon: '⚔️' },
             { tier: 3, title: '精英秘境', subtitle: '只有精英训练师才能涉足', gradient: 'linear-gradient(135deg, #7B1FA2, #AB47BC)', icon: '💎' },
             { tier: 4, title: '终极秘境', subtitle: '传说中的终极挑战', gradient: 'linear-gradient(135deg, #E65100, #FF8F00)', icon: '👑' },
           ].map(tierGroup => {
-            const tierDungeons = [...DUNGEONS, HYAKKI_DUNGEON, ...EXTRA_DUNGEONS].filter(d => {
+            const tierDungeons = dungeons.filter(({ d }) => {
               if (d.tier) return d.tier === tierGroup.tier;
               const t = d.tier || (d.recLvl >= 85 ? 4 : d.recLvl >= 65 ? 3 : d.recLvl >= 35 ? 2 : 1);
               return t === tierGroup.tier;
@@ -865,16 +840,10 @@ export default function WorldMapScreen({
                   </div>
                 </div>
                 <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(280px, 1fr))', gap:'12px'}}>
-                  {tierDungeons.map(d => {
-                    const req = d.reqBadges || 0;
-                    const isLocked = badges.length < req;
-                    const tagRule = d.tagRestriction ? checkTagRestriction(party, d.tagRestriction) : null;
-                    const cd = dungeonCooldowns[d.id];
-                    const isCooling = cd && cd.count >= 3 && (Date.now() - cd.lastTime) < 5 * 60 * 1000;
-                    const coolRemainMs = isCooling ? Math.max(0, 5 * 60 * 1000 - (Date.now() - cd.lastTime)) : 0;
-                    const coolRemainMin = Math.floor(coolRemainMs / 60000);
-                    const coolRemainSec = Math.ceil((coolRemainMs % 60000) / 1000);
-                    const coolRemain = coolRemainMin > 0 ? `${coolRemainMin}分${coolRemainSec}秒` : `${coolRemainSec}秒`;
+                  {tierDungeons.map(({ d, access, tagRule }) => {
+                    const { req, remaining: coolRemain, level, reason, fee } = access;
+                    const isCooling = Boolean(coolRemain);
+                    const isLocked = Boolean(reason);
                     return (
                       <div className="world-dungeon-card" key={d.id} role="button" tabIndex={isLocked || isCooling ? -1 : 0} aria-disabled={isLocked || isCooling}
                         onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (!isLocked && !isCooling) enterDungeon(d); } }}
@@ -910,15 +879,17 @@ export default function WorldMapScreen({
                             </div>
                             <div className="world-dungeon-desc" style={{fontSize:'12px', lineHeight:'1.5', marginBottom:'8px'}}>{d.desc}</div>
                             <div className="world-dungeon-meta" style={{display:'flex', alignItems:'center', gap:'5px', flexWrap:'wrap'}}>
-                              <span style={{fontSize:'10px', fontWeight:'700', color:'#fff', background: d.color, padding:'2px 7px', borderRadius:'4px'}}>Lv.{d.recLvl}+</span>
-                              {party[0] && <span style={{fontSize:'9px', fontWeight:'600', color: party[0].level >= d.recLvl ? '#4caf50' : '#e53935', background: party[0].level >= d.recLvl ? '#E8F5E9' : '#FFEBEE', padding:'1px 5px', borderRadius:'4px'}}>你Lv.{party[0].level}</span>}
+                              <span style={{fontSize:'10px', fontWeight:'700', color:'#fff', background: d.color, padding:'2px 7px', borderRadius:'4px'}}>Lv.{level}+</span>
+                              {party[0] && <span style={{fontSize:'9px', fontWeight:'600', color: party[0].level >= level ? '#4caf50' : '#e53935', background: party[0].level >= level ? '#E8F5E9' : '#FFEBEE', padding:'1px 5px', borderRadius:'4px'}}>你Lv.{party[0].level}</span>}
                               {req > 0 && <span style={{fontSize:'10px', color: isLocked ? '#e53935' : '#4caf50', fontWeight:'600'}}>🏅{req}徽章</span>}
                               {d.restriction && d.restriction !== 'none' && (
                                 <span style={{fontSize:'9px', color:'#F57C00', background:'#FFF3E0', padding:'1px 5px', borderRadius:'4px'}}>
                                   {d.restriction === 'solo_run' ? '单挑' : d.restriction === 'entry_fee' ? '需门票' : d.restriction === 'lucky_nature' ? '幸运性格' : '特殊'}
                                 </span>
                               )}
-                              {tagRule && <span className="dungeon-entry-rule" style={{fontSize:'12px', color:tagRule.allowed ? '#b6c6be' : '#f3b6a0'}}>{tagRule.reason || tagRule.rule?.hint}</span>}
+                              {reason && <strong className="expedition-reason">{reason}</strong>}
+                              {fee > 0 && <span>入场 {fee.toLocaleString()} 金</span>}
+                              {!reason && tagRule && <span className="dungeon-entry-rule" style={{fontSize:'12px', color:tagRule.allowed ? '#b6c6be' : '#f3b6a0'}}>{tagRule.reason || tagRule.rule?.hint}</span>}
                               {d.rewards && d.rewards.slice(0,2).map((r,i) => (
                                 <span key={i} style={{fontSize:'9px', color:'#666', background:'#f5f5f5', padding:'1px 5px', borderRadius:'4px'}}>{r.icon} {r.text}</span>
                               ))}
@@ -932,10 +903,10 @@ export default function WorldMapScreen({
               </div>
             );
           })}
-        </div>
+        </div>}
 
         {/* --- 图鉴试炼塔 --- */}
-        <div className="world-challenges" style={{display: mapTab==='challenges'?'block':'none', paddingBottom:'40px'}}>
+        {mapTab === 'challenges' && <div className="world-challenges" style={{ paddingBottom:'40px'}}>
           {(() => {
             const currentCaught = caughtDex.length;
             const allChallenges = [...CHALLENGES, ...ATTR_CHALLENGES, ...DOUBLE_CHALLENGES, ...JJK_CHALLENGES];
@@ -1056,10 +1027,10 @@ export default function WorldMapScreen({
               ))}
             </>);
           })()}
-        </div>
+        </div>}
 
         {/* --- 国战 --- */}
-        <div className="kingdom-command-panel" style={{display: mapTab==='kingdom'?'block':'none', paddingBottom:'40px'}}>
+        {mapTab === 'kingdom' && <div className="kingdom-command-panel" style={{ paddingBottom:'40px'}}>
           {(() => {
             const kw = kingdomWar;
             const validFactionIds = FACTION_IDS.filter(fid => FACTIONS[fid]);
@@ -3401,7 +3372,7 @@ export default function WorldMapScreen({
               </div>
             );
           })()}
-        </div>
+        </div>}
         </div>
       </div>
     );

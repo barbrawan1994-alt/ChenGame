@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { TYPES } from '../../data/types';
 import '../../styles/battle-tactics.css';
 
 const COLORS = {FIRE:'#ff886d',WATER:'#9ce5f3',ELECTRIC:'#ffe48b',GRASS:'#9cdeb2',ICE:'#d1f4ff',PSYCHIC:'#e7add7',DARK:'#cbbedf',LIGHT:'#fff0b7',FIGHT:'#f9b7a4',STEEL:'#e0e9e8',NORMAL:'#e8ede9',WIND:'#c3edcc',HEAL:'#9de7bd'};
@@ -34,7 +35,7 @@ export default function BattleImpact({ event, reduced = false }) {
     canvas.dataset.targetSide = event.target;
     canvas.dataset.targetSlot = String(event.defSlot || 0);
     canvas.dataset.kind = event.kind;
-    const color = COLORS[event.type] || '#dfc9e5';
+    const color = COLORS[event.type] || TYPES[event.type]?.color || '#dfc9e5';
     const quiet = reduced || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const lifetime = quiet ? 1100 : 920;
     const started = performance.now();
@@ -117,6 +118,18 @@ export default function BattleImpact({ event, reduced = false }) {
           const radius=(10+impact*56)*scale;
           ctx.globalAlpha=(1-impact)*.65;ctx.strokeStyle=color;ctx.lineWidth=(1-impact)*3;
           ctx.beginPath();ctx.ellipse(target.x,target.y,radius,radius*.6,-.25,0,Math.PI*2);ctx.stroke();
+          if (event.opening) {
+            ctx.save();ctx.translate(target.x,target.y);
+            ctx.rotate((event.counter ? -1 : 1)*(.3+impact*.65));
+            const r=(34+impact*40)*scale;
+            for(let i=0;i<4;i++) {
+              ctx.rotate(Math.PI/2);
+              ctx.strokeStyle='#ffda86';ctx.lineWidth=2;ctx.globalAlpha=(1-impact)*.9;
+              ctx.beginPath();ctx.arc(0,0,r,-.5,.5);ctx.stroke();
+              stroke([[r+6,-5],[r-5,0],[r+6,5]],2,1-impact,'#fff3bc');
+            }
+            ctx.restore();
+          }
           for(let index=0;index<(event.critical ? 18 : 10);index++) {
             const angle=index*2.399+event.id;
             const distance=(12+impact*(40+index%4*15))*scale;
@@ -134,8 +147,8 @@ export default function BattleImpact({ event, reduced = false }) {
       ctx.lineWidth=5;ctx.strokeStyle='#142123';ctx.fillStyle=event.critical ? '#ffe4a3' : '#ffffff';
       const label = event.label || (event.damage>0 ? `-${event.damage.toLocaleString()}` : '抵御');
       ctx.strokeText(label,labelX,y);ctx.fillText(label,labelX,y);
-      ctx.font='600 12px system-ui, sans-serif';ctx.fillStyle=color;
-      const caption = [event.critical ? '暴击' : '',event.opening ? '协同追击' : '',event.guarded ? '防御减伤' : ''].filter(Boolean).join(' · ');
+      ctx.font='600 12px system-ui, sans-serif';ctx.fillStyle=event.opening ? '#ffe0a3' : event.guarded ? '#b5ffec' : COLORS[event.type] || '#edf5ff';
+      const caption = [event.critical ? '暴击' : '',event.counter ? '防守反击' : event.opening ? '协同追击' : '',event.guarded ? '防御减伤' : ''].filter(Boolean).join(' · ');
       if (caption) {ctx.strokeText(caption,labelX,y+18);ctx.fillText(caption,labelX,y+18);}
       frame=requestAnimationFrame(draw);
     };
