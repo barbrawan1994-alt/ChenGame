@@ -21,6 +21,18 @@ export function getRegeneratedBattleResource(currentValue, maxValue, regenAmount
   return Math.min(max, finiteNonNegative(currentValue) + finiteNonNegative(regenAmount));
 }
 
+export function prepareCombatMove(move, refill = false) {
+  const maxPP = finiteNonNegative(move.maxPP || move.maxPp || move.pp) || 5;
+  const pp = refill || move.isExtra ? maxPP : Math.min(maxPP, finiteNonNegative(move.pp ?? maxPP));
+  return { ...move, maxPP, pp };
+}
+
+// A fresh move per action: PP spending must never mutate a shared fallback.
+export function struggleMove() {
+  return { name: '挣扎', p: 20, t: 'TYPELESS', cat: 'physical', acc: 100, pp: 99, maxPP: 99,
+    isStruggle: true, effect: { recoil: 0.25 }, desc: '无属性 · 反伤 25% · 当前没有可用招式' };
+}
+
 export function spendMovePP(move, amount = 1) {
   if (!move) return { ok: false, before: 0, after: 0, cost: 0 };
   if (move.pp === undefined) move.pp = finiteNonNegative(move.maxPP || move.maxPp || 15);

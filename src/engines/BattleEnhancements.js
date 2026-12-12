@@ -71,9 +71,9 @@ const FORECAST_CHIP_STYLES = {
   change: { background: 'rgba(109,40,217,0.82)', borderColor: 'rgba(221,214,254,0.82)' },
 };
 
-export const EnhancedMoveButton = ({ move, onClick, disabled, disabledReason, forecast }) => {
+export const EnhancedMoveButton = ({ move, index, onClick, disabled, disabledReason, forecast, opening }) => {
   const c = TYPE_COLORS[move.t] || '#90A4AE';
-  const tName = TYPE_NAMES[move.t] || move.t;
+  const tName = move.isStruggle ? '无属性' : TYPE_NAMES[move.t] || move.t;
   const maxPpCap = move.maxPP ?? move.maxPp ?? 15;
   const pp = Math.max(0, move.pp || 0);
   const readableDisabledReason = disabledReason
@@ -88,6 +88,7 @@ export const EnhancedMoveButton = ({ move, onClick, disabled, disabledReason, fo
   const buttonTitle = [move.name, jutsuTooltipExtra, forecastA11yLabel, readableDisabledReason ? `无法使用：${readableDisabledReason}` : '', move.desc].filter(Boolean).join('\n');
   const buttonAriaLabel = [
     move.name,
+    opening ? '可追击，进攻加成20%' : '',
     forecastA11yLabel,
     readableDisabledReason ? `无法使用：${readableDisabledReason}` : '',
   ].filter(Boolean).join('，');
@@ -98,18 +99,21 @@ export const EnhancedMoveButton = ({ move, onClick, disabled, disabledReason, fo
       type="button"
       title={buttonTitle}
       className="battle-move-button"
+      data-opening={opening && !disabled ? 'ready' : undefined}
+      aria-keyshortcuts={index == null ? undefined : String(index + 1)}
       aria-label={buttonAriaLabel}
       onClick={() => { if (!disabled && onClick) onClick(); }}
       disabled={disabled}
       style={{ '--move-accent': c }}
     >
       <span className="battle-move-heading">
+        {index != null && <kbd aria-hidden="true">{index + 1}</kbd>}
         <strong className="battle-move-name">{move.name}</strong>
         <span className="battle-move-type">{tName}</span>
       </span>
       <span className="battle-move-stats">
         <span>威力 <b>{(move.p ?? move.power ?? 0) > 0 ? (move.p ?? move.power) : '-'}</b></span>
-        <span className={pp <= 1 ? 'is-low' : ''}>PP <b>{pp}/{maxPpCap}</b></span>
+        {!move.isStruggle && <span className={pp <= 1 ? 'is-low' : ''}>PP <b>{pp}/{maxPpCap}</b></span>}
         {category && <span className="battle-move-category">{category}</span>}
       </span>
       <span className="battle-move-forecast">
@@ -118,6 +122,7 @@ export const EnhancedMoveButton = ({ move, onClick, disabled, disabledReason, fo
             style={{ background: forecastChipStyle.background, borderColor: forecastChipStyle.borderColor }}>{forecast.label}</span>
         ) : null}
         <span>{[forecast?.multiplierLabel, forecast?.accuracyLabel].filter(Boolean).join(' · ')}</span>
+        {opening && !disabled && <b className="battle-opening-hint">追击 +20%</b>}
       </span>
       <span className="battle-move-note">
         {disabled && readableDisabledReason ? <span className="battle-move-unavailable">{readableDisabledReason}</span> : (

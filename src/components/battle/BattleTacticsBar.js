@@ -12,7 +12,7 @@ export function CombatFamilyTabs({moves,family,onChange}) {
 
 export function TacticalStatus({unit,turn}) {
   return <>
-    {unit?.volatiles?.tacticalOpening?.expiresAt>turn && <span className="tactical-status opening" title="另一体系或双打另一伙伴的下一次有效攻击获得20%协同增益，计入60%主动增益上限"><Crosshair size={11}/>破绽</span>}
+    {unit?.volatiles?.tacticalOpening?.expiresAt>turn && <span className="tactical-status opening" title={unit.volatiles.tacticalOpening.family === 'counter' ? '下一次有效攻击可反击，增伤20%，计入主动增益上限' : '另一体系或双打另一伙伴的下一次有效攻击获得20%协同增益，计入60%主动增益上限'}><Crosshair size={11}/>{unit.volatiles.tacticalOpening.family === 'counter' ? '反击 +20%' : '破绽'}</span>}
     {unit?.volatiles?.breathingFocus>0 && <span className="tactical-status focus" title="接下来的呼吸斩技增伤25%"><Swords size={11}/>集中 {unit.volatiles.breathingFocus}</span>}
     {unit?.volatiles?.tacticalGuard?.expiresAt>turn && <span className="tactical-status guard"><Shield size={11}/>防御</span>}
   </>;
@@ -22,13 +22,13 @@ export default function BattleTacticsBar({battle,onUndo}) {
   if(battle.isPvP) return null;
   const indexes=battle.isDouble ? battle.enemyActiveIdxs : [battle.enemyActiveIdx];
   const action=battle.doubleActions?.[0];
-  const queued=action && (getBattleCommand(action.moveIdx) || battle.playerCombatStates[action.activeIdx]?.combatMoves?.[action.moveIdx]);
+  const queued=action?.struggle ? {name:'挣扎'} : action && (getBattleCommand(action.moveIdx) || battle.playerCombatStates[action.activeIdx]?.combatMoves?.[action.moveIdx]);
   return <div className="battle-tactics-bar">
     <div className="battle-intents" aria-label="敌方意图">{indexes.map(index=>{
       const enemy=battle.enemyParty[index],plan=battle.enemyPlans?.[index];
       if(!enemy || enemy.currentHp<=0) return null;
       const hidden=battle.domainRule==='dark_moon' && !battle._darkMoonScouted;
-      const target=battle.playerCombatStates[plan?.targetIdx];
+      const target=!hidden && battle.playerCombatStates[plan?.targetIdx];
       return <div className="battle-intent" key={index} title={hidden ? '暗月规则遮蔽敌方意图' : `${enemy.name}：${plan?.move?.name || '观察中'}${target ? `，目标 ${target.name}` : ''}`}><Crosshair size={13}/><span>{enemy.name}</span><strong>{hidden ? '意图未知' : plan?.move?.name || '观察中'}</strong>{battle.isDouble && target && <small>{target.name}</small>}</div>;
     })}</div>
     {battle.phase==='double_input_2' && queued && <div className="battle-queued-action"><span>{battle.playerCombatStates[action.activeIdx]?.name}</span><strong>{queued.name}</strong><button type="button" onClick={onUndo} aria-label="修改首位指令" title="修改首位指令"><Undo2 size={15}/></button></div>}

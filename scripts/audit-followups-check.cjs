@@ -116,7 +116,7 @@ function dungeonHarness() {
   const state = { gold: 1000000, inventory: { meds: {}, balls: {}, stones: {}, tms: {}, berries: {} }, accessories: [], box: [], dungeonCooldowns: {} };
   const party = [{ id: 3, level: 100, currentHp: 100, moves: [], nature: 'jolly' }];
   const set = key => update => { state[key] = typeof update === 'function' ? update(state[key]) : update; };
-  const globals = { ...d, addBerries: berryHelpers.addBerries, _: require('lodash'), party, updatedParty: party, badges: Array(24).fill('b'),
+  const globals = { ...d, ...h.load('src/utils/expedition.js'), addBerries: berryHelpers.addBerries, _: require('lodash'), party, updatedParty: party, badges: Array(24).fill('b'),
     Math: Object.assign(Object.create(Math), { random: () => 0 }),
     gold: state.gold, goldRef: { current: state.gold }, dungeonCooldowns: {}, dungeonCooldownsRef: { current: {} },
     dungeonEntryLockRef: { current: false }, dungeonContinuationLockRef: { current: false }, caughtDexRef: { current: [] },
