@@ -3,6 +3,7 @@ import { ArrowLeftRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Backpack } from 'lucide-react';
 import { BALLS } from '../../data/items';
 import BattleImpact from '../../components/battle/BattleImpact';
+import BattleLandscape from '../battle/BattleLandscape';
 import BattleTacticsBar from '../../components/battle/BattleTacticsBar';
 import { BERRIES } from '../../data/items';
 import { BIJUU_TRANSFORM_COST_PCT } from '../../data/naruto';
@@ -595,7 +596,7 @@ export default function BattleScreen({
             
             <div className="battle-scene-layer" style={{width: '100%', height: '100%', position: 'relative'}}>
                 
-                <img className="battle-backdrop" src="assets/spirit-ui-sky-bg.webp" alt="" />
+                <BattleLandscape biome={bgClass} />
 
                 {/* ====== 双打：天气 / 领域 / 回合等顶栏（单行 flex 换行，避免重叠） ====== */}
                 {isDoubleBattle && (

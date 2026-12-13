@@ -1,4 +1,6 @@
 import { lazyScreen } from './components/LazyScreen';
+import FieldScene from './components/FieldScene';
+import ModelPortrait from './components/ModelPortrait';
 import { useCombatMetrics } from './hooks/useCombatMetrics';
 import { executeTurn as executeKingdomTurn } from './data/kingdomWar';
 const CombatMetricsScreen = lazyScreen(() => import(/* webpackChunkName: "combat-metrics" */ './components/screens/CombatMetricsScreen'));
@@ -123,8 +125,7 @@ import { RACE_CONFIG, getMedianSpeed, resolveRaceContest, getRaceReward } from '
 import { normalizeDailyChallenge, scoreDailyWin, dailyReward, getAvailableDailyChallengeTypes } from './utils/dailyChallenge';
 import { chooseAutoAction } from './utils/battleTactics';
 import ACHIEVEMENTS, { ACH_CATEGORY, ACH_RARITY, DEFAULT_ACH_STATS, normalizeUnlockedAchievementIds, normalizeAchievementTitles, normalizeCurrentAchievementTitle } from './data/achievements';
-import { generateSprite } from './SpriteGenerator';
-import { getSpriteUrl, getSpriteFallbackUrls, TRAINER_SPRITES, NPC_SPRITES, getNpcSprite } from './SpriteMap';
+import { getSpriteUrl, TRAINER_SPRITES, NPC_SPRITES, getNpcSprite } from './SpriteMap';
 import { SECT_DB, SECT_CHIEFS_CONFIG, SECT_TEAMS, SECT_COUNT, TIME_PHASES, WEATHERS, MAPS, MAIN_GYM_BADGE_COUNT, LEAGUE_UNLOCK_STORY_INDEX, LEGEND_OBTAIN_RULES, PLAYABLE_STORY_SCRIPT as STORY_SCRIPT, MAIN_STORY_FINAL_INDEX, TRAINER_NAMES, CHALLENGES, CONTEST_CONFIG, DUNGEONS, MOON_DEMONS, NEW_GOD_IDS, FINAL_GOD_IDS, LEGENDARY_POOL, HIGH_TIER_POOL, ROCK_POOL, WATER_POOL, JJK_CHALLENGES, ATTR_CHALLENGES, DOUBLE_CHALLENGES, KW_EQUIPMENT, ARENA_RANKS, ARENA_SEASON_REWARDS, ARENA_WEEKLY_RULES, ARENA_TICKET_PRICE, ARENA_DAILY_FREE_TICKETS, DEFAULT_ARENA_STATE, arenaPreviewSeed, mulberry32, getArenaWeekTypes, resolveArenaResult, resolveArenaDailyRefresh, addArenaTickets, EXPEDITION_ZONES, EXPEDITION_EVENTS, EXPEDITION_BRANCH_EVENTS, DEFAULT_EXPEDITIONS, calcExpeditionBonus, pickExpeditionBranchEvent, MINE_ORES, MINE_TILES, MINE_EXCHANGE, MINE_GRID_SIZE, MINE_MAX_ENERGY, MINE_REGEN_INTERVAL, MINE_REQ_BADGES, DEFAULT_MINE_STATE, generateMineGrid, generateDailyBounties, getMasterChestReward, DEFAULT_BOUNTY_BOARD, TRAINING_CAMPS, TRAINING_TIERS, TRAINING_MAX_SLOTS, TRAINING_REQ_BADGES, TRAINING_EVENTS, DEFAULT_TRAINING_STATE, settleTrainingPet, WORLD_BOSSES, WORLD_BOSS_MAX_ATTEMPTS, WORLD_BOSS_REQ_BADGES, DEFAULT_WORLD_BOSS_STATE, getTodayBoss, scaleBossHp, scaleBossLevel, resolveWorldBossResult, getInfinityFloorModifier, isInfinityMilestoneFloor, getInfinityMilestoneReward, getSpiritDomainByMapId, getSpiritDomainRule, getEcoCrisisByMapId, getEcoCrisisById, normalizeEcoCrisisState, isMapEcoRestored, parseBossRouteModifiers, MORAL_BRANCHES, getMoralBranch, checkBranchRequirements, checkRouteRequirements, getActiveEcoEventForMap, getDefaultEcologyForMap, applyEcologyDelta, getEcologyTier, ECO_METRIC_LABELS, getRegionStage, REGION_CHAINS, applyRegionChains, getAdaptationMult, getEcoLinkedBoss, ECO_LINKED_BOSSES, inferPetTags, reduceFatigue, INFINITY_ROUTE_TYPES, pickRouteOptions, SPIRIT_BLESSINGS, SKILL_MUTATIONS, normalizeInfinityRunState, resolveInfinityRunEntries, buildInfinityBattleParty, restoreInfinityPartyAfterBattle, getInfinityTeamReadiness, isResumableInfinityRun, getAvailableInfinityRewardOptions, pickInfinityRewardOptions, RESCUE_EVENTS, ENV_PUZZLES, getRescueEventsForMap, getPuzzlesForMap, getObservationsForMap, getBondingQuestById, checkBondingStepRequirements, checkBondingEcology, BONDING_STEP_TYPES, DEFAULT_SANCTUARY, getFacilityDef, calcSanctuaryEcoBonus, getSanctuaryUpgradeCost, GENERAL_PVE_TACTICS, KINGDOM_PVE_TASKS, AWAKENING_TIERS, calcFusionPveBonuses, checkJutsuPetSynergy, getSectEcoRole, checkAwakeningTier, applyAwakeningTierToPet, getJutsuRealmById, getFruitSeaZoneById, getSectRealmById, getAvailableSectRealms, getBattlefieldById, BOSS_STAT_MULTIPLIER, BOSS_HP_MULTIPLIER, getCalamityById, getCalamityWeekKey, CANYON_CHAPTER_ID, CANYON_VARS_DEFAULT, CANYON_VAR_LABELS, applyCanyonVarDelta, getCanyonBossModifiers, resolveCanyonEnding, getCanyonRegionLabel, getCanyonStepUnlocks, GHOST_CHAPTER_ID, GHOST_VARS_DEFAULT, GHOST_VAR_LABELS, applyGhostVarDelta, getGhostBossModifiers, resolveGhostEnding, getGhostRegionLabel, getGhostStepUnlocks, SEAL_CHAPTER_ID, SEAL_VARS_DEFAULT, SEAL_VAR_LABELS, applySealVarDelta, getSealBossModifiers, resolveSealEnding, getSealRegionLabel, getSealStepUnlocks, PLAYER_STYLES, BREATHING_PVE_STYLES, KINGDOM_POSITIONS, calcCrossSystemPveBonuses, mergePveBonuses, DEFAULT_SECT_PLAYER_STATE, DEFAULT_SECT_RESOURCES, SECT_RANKS, SECT_JOIN_REQ_BADGES, SECT_SUB_SECT_REQ_RANK, SECT_SWITCH_REP_COST, SECT_XINFA, SECT_RESOURCE_LABELS, SECT_JIANGHU_EVENTS, getSectRankByRep, getSectRankInfo, getMartialArtById, getSectMartialArts, getXinfaTier, generateSectDailyTasks, getActiveJianghuEvent, calcSectKingdomPowerBonus } from './data';
 import { getPlayerSectCombatContext, applyXinfaDamageMods, applyMartialArtEffect, getAvailableMartialMoves, gainSectMomentum, spendSectMomentum, initBattleSectState, SECT_MOMENTUM_PER_CRIT, SECT_MOMENTUM_PER_DODGE, SECT_MOMENTUM_PER_REFLECT, SECT_MOMENTUM_PER_KILL, onSectDodge, onSectHeal, applySectDeathSave, applySectShieldAbsorb } from './utils/sectLogic';
 import {
@@ -1368,7 +1369,7 @@ const [pendingTask, setPendingTask] = useState(null);
     if (!url || !url.startsWith('http')) {
       return <span style={{fontSize: size * 0.75}}>{url || '🧢'}</span>;
     }
-    return <img src={url} alt="avatar" style={{width: size, height: size, objectFit: 'contain', imageRendering: 'auto'}} onError={e => { e.target.style.display='none'; }} />;
+    return <ModelPortrait key={url} role="trainer" alt="训练师" size={size} art={url === TRAINER_SPRITES[0].url ? undefined : url} />;
   };
 
   const generatePetVisual = (pet) => {
@@ -1381,27 +1382,13 @@ const [pendingTask, setPendingTask] = useState(null);
       return { type: 'image', url: imgUrl, emoji: pet.emoji };
     }
     
-    const spriteUrl = getSpriteUrl(pet);
-    if (spriteUrl) {
-      return { type: 'image', url: spriteUrl, emoji: pet.emoji };
-    }
-
-    const pixelUrl = generateSprite(pet, POKEDEX);
-    if (pixelUrl) {
-      return { type: 'pixel', url: pixelUrl };
-    }
-    
-    return { type: 'emoji', emoji: pet.emoji || '🐾' };
+    return { type: 'model' };
   };
   
   const renderAvatar = (pet, isEnemy = false, variant = 'avatar') => {
     if (!pet) return null;
     const visual = generatePetVisual(pet, variant);
     
-    if (visual.type === 'image' || visual.type === 'pixel') {
-      const fallbackUrls = [visual.url, ...getSpriteFallbackUrls(pet).filter(url=>url!==visual.url)];
-      const tc = TYPES[pet.type]?.color || '#999';
-      const isDigimon = visual.url && visual.url.includes('digi-api.com');
       return (
         <div style={{
           position: 'relative',
@@ -1411,39 +1398,7 @@ const [pendingTask, setPendingTask] = useState(null);
           minHeight: variant === 'portrait' ? '1.4em' : '1em',
           aspectRatio: variant === 'portrait' ? '2 / 3' : '1 / 1',
         }}>
-          <img key={visual.url}
-            src={visual.url} 
-            alt={pet.name} 
-            className={visual.type === 'pixel' ? 'pet-avatar-pixel' : (isDigimon ? 'pet-avatar-img pet-avatar-digimon' : 'pet-avatar-img')}
-            style={{ position: 'absolute', inset: 0, zIndex: 1, opacity: 0 }}
-            onLoad={e => {
-              e.target.style.opacity = '1';
-              const fb = e.target.parentElement?.querySelector('.avatar-fallback');
-              if (fb) fb.style.display = 'none';
-            }}
-            onError={e => {
-              const img = e.target;
-              const tried = parseInt(img.dataset.retryIdx || '0', 10);
-              const nextUrl = fallbackUrls[tried + 1];
-              if (nextUrl && img.src !== nextUrl) {
-                img.dataset.retryIdx = String(tried + 1);
-                img.src = nextUrl;
-              } else {
-                img.style.display = 'none';
-                const fb = img.parentElement?.querySelector('.avatar-fallback');
-                if (fb) fb.style.display = 'flex';
-              }
-            }}
-          />
-          <div className="avatar-fallback" style={{
-            display:'flex', position:'absolute', inset:0, zIndex:0, width:'100%', height:'100%', alignItems:'center', justifyContent:'center',
-            background: `linear-gradient(135deg, ${tc}40, ${tc}15)`,
-            borderRadius: variant === 'portrait' ? '8px' : variant === 'compact' ? '6px' : '50%',
-            fontSize: variant === 'portrait' ? '64px' : variant === 'compact' ? '28px' : 'clamp(14px, 2.5vw, 42px)', fontWeight:'900',
-            color: tc, textShadow: `0 1px 4px ${tc}60`
-          }}>
-            {pet.emoji || (pet.name || '?')[0]}
-          </div>
+          <ModelPortrait key={`${pet.id}:${visual.url || ''}`} pet={pet} art={visual.url} />
           {pet.isFusedShiny ? (
             <div style={{
               position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
@@ -1463,9 +1418,6 @@ const [pendingTask, setPendingTask] = useState(null);
           ) : null}
         </div>
       );
-    }
-    
-    return <span className="pet-avatar-emoji">{visual.emoji || pet.emoji || '🐾'}</span>;
   };
   // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
     // 缓存技能列表 (避免重复计算)
@@ -20320,7 +20272,7 @@ const renderNameInput = () => {
         <section className="starter-lab-intake" aria-label="训练师档案">
           <div className="starter-lab-professor">
             <div className="starter-lab-avatar">
-              <img src={NPC_SPRITES.professor} alt="大木博士" />
+              <ModelPortrait role="professor" alt="研究所博士" />
             </div>
             <div className="starter-lab-dialogue">
               <span>大木博士</span>
@@ -21725,14 +21677,17 @@ const renderMenu = () => {
             <span>{route ? `${route.length} 步` : routeMode && (storyObjective || routeMode === 'heal') ? '暂无直达路线' : ''}
               {goal && `  (${goal.x}, ${goal.y})`}</span>
           </div>
-          {/* 2D 视口地图 - 自适应铺满 */}
+          {/* 视口与寻路共用同一份地图坐标 */}
           <div className="grid-viewport-v2 map-viewport-frame" ref={mapViewportRef} style={{
               '--map-bg': theme.bg,
               '--map-accent': mapPixelTheme.vars['--map-accent'],
               flex: 1, position: 'relative', borderRadius: '12px',
               overflow: 'hidden', background: theme.bg || '#2d5a3d'
           }}>
-            {mapGrid.length > 0 && (() => {
+            {mapGrid.length > 0 && <FieldScene grid={mapGrid} mapId={currentMapId} theme={mapPixelTheme} player={playerPos}
+              facing={playerFacing} leader={party.find(p => p?.currentHp > 0) || party[0]}
+              objective={storyObjective} route={route} phase={timePhase} weather={currentWeatherKey}
+              renderFallback={() => {
               const vpW = mapViewportSize.width;
               const vpH = mapViewportSize.height;
               const VIEW_COLS = Math.max(13, Math.ceil(vpW / 46) | 1);
@@ -21755,8 +21710,6 @@ const renderMenu = () => {
               const offsetY = cameraOffset(vpH, totalH, playerPos.y - camY);
 
               const leaderPet = party.find(p => p && p.currentHp > 0) || party[0];
-              const leaderSprite = leaderPet ? getSpriteUrl(leaderPet) : null;
-              const leaderIsDigimon = leaderSprite && leaderSprite.includes('digi-api.com');
 
               const rows = [];
               for (let vy = 0; vy < VIEW_ROWS; vy++) {
@@ -21882,14 +21835,7 @@ const renderMenu = () => {
                           className="player-marker player-walking"
                           data-facing={playerFacing}
                         >
-                          {leaderSprite ? (
-                            <img src={leaderSprite} alt="首发精灵" className={`player-pet-img ${leaderIsDigimon ? 'pet-avatar-digimon' : ''}`} onError={e => { e.target.style.display='none'; e.target.nextSibling.style.display='flex'; }} />
-                          ) : null}
-                          <div className="player-fallback" style={{display: leaderSprite ? 'none' : 'flex'}}>
-                            {trainerAvatar && trainerAvatar.startsWith('http')
-                              ? <img src={trainerAvatar} alt="" style={{width:32,height:32,objectFit:'contain'}} />
-                              : (trainerAvatar || '🧢')}
-                    </div>
+                          {leaderPet ? renderAvatar(leaderPet) : renderAvatarImg(trainerAvatar, 32)}
                           <div className="player-shadow" />
                         </div>
                       )}
@@ -21909,7 +21855,7 @@ const renderMenu = () => {
                   {rows}
                 </div>
               );
-            })()}
+            }} />}
             {/* 环境层只覆盖地图画面，不再压暗标题、任务、侧栏与底部菜单。 */}
             {renderEnvironmentOverlay('map')}
             <div className="map-vignette" />

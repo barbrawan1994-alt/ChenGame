@@ -1,4 +1,5 @@
 const assert = require('assert');
+const THREE = require('three');
 const { load } = require('./helpers/project-harness.cjs');
 
 const { createDailyChallenge, getAvailableDailyChallengeTypes, normalizeDailyChallenge, dailyReward, scoreDailyWin } = load('src/utils/dailyChallenge.js');
@@ -87,3 +88,25 @@ assert.equal(findFieldRoute([[2,2,2,8],[8,2,2,2]], start).length, 1);
 assert.equal(findFieldRoute([[2,8,99],[2,2,2]], start, {x:2,y:0}).length, 4);
 assert.equal(findFieldRoute([[2]], start, start).length, 0);
 console.log('PASS field directions bypass walls and forced events, stop on objectives and prefer the nearest center');
+
+// All species can lead the party, even those with a custom 2D portrait.
+const { modelKit, removeBatch } = load('src/field/models.js');
+const { companion } = load('src/field/companion.js');
+const { POKEDEX } = load('src/data/pets.js');
+const kit = modelKit();
+const bounds = new THREE.Box3();
+const silhouettes = new Set();
+for (const pet of Object.values(POKEDEX)) {
+  const model = kit.batch(add => companion(add, pet));
+  bounds.setFromObject(model);
+  assert.ok(!bounds.isEmpty() && bounds.min.y > -.15 && bounds.max.y < 4, `Invalid field bounds for ${pet.id}`);
+  for (const mesh of model.children) {
+    assert.ok(mesh.instanceMatrix.array.every(Number.isFinite), `Invalid geometry for ${pet.id}`);
+    assert.ok(mesh.instanceColor.array.every(Number.isFinite), `Invalid color for ${pet.id}`);
+  }
+  silhouettes.add(model.children.map(mesh => `${mesh.geometry.type}:${mesh.count}`).join(','));
+  removeBatch(model);
+}
+kit.dispose();
+assert.ok(silhouettes.size >= 8, 'Companion silhouettes should vary across the roster');
+console.log(`PASS ${Object.keys(POKEDEX).length} field companions have finite meshes, colors and valid bounds`);
