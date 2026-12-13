@@ -107,7 +107,7 @@ console.log('PASS walking emits adjacent steps only, honors explicit destination
 
 // All species can lead the party, even those with a custom 2D portrait.
 const { modelKit, removeBatch } = load('src/field/models.js');
-const { companion } = load('src/field/companion.js');
+const { companion, rigCompanion } = load('src/field/companion.js');
 const { POKEDEX } = load('src/data/pets.js');
 const kit = modelKit();
 const bounds = new THREE.Box3();
@@ -126,3 +126,27 @@ for (const pet of Object.values(POKEDEX)) {
 kit.dispose();
 assert.ok(silhouettes.size >= 8, 'Companion silhouettes should vary across the roster');
 console.log(`PASS ${Object.keys(POKEDEX).length} field companions have finite meshes, colors and valid bounds`);
+
+const studio = modelKit(true);
+for (const name of ['龙','花','鸟','狐','熊','蝶','兔','鹿','鱼','球','石']) {
+  const pet = { name, id:1, type:'GRASS' };
+  const model = studio.batch(add => companion(add,pet));
+  const rig = rigCompanion(studio,pet);
+  const count = root => {
+    let pieces = 0;
+    root.traverse(child => { if (child.isInstancedMesh) pieces += child.count; });
+    return pieces;
+  };
+  assert.equal(count(rig.root),count(model),'Rigging preserves every part of the portrait');
+  rig.pose(.245,0);
+  assert.equal(rig.root.children.filter(node => node.scale.y < .1).length,2,'Both eyes close');
+  rig.pose(1,1);
+  assert.ok(rig.root.children.every(node => node.scale.y > .99),'Both eyes reopen');
+  rig.root.updateMatrixWorld();
+  rig.root.traverse(node => assert.ok(node.matrixWorld.elements.every(Number.isFinite)));
+  if (name === '龙') assert.ok(rig.root.children.filter(node => node.rotation.y !== 0).length >= 3,'Wings and tail move');
+  removeBatch(rig.root);
+  removeBatch(model);
+}
+studio.dispose();
+console.log('PASS all 11 studio silhouettes retain their parts, blink and pose with finite transforms');

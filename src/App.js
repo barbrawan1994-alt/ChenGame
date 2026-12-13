@@ -1,6 +1,7 @@
 import { lazyScreen } from './components/LazyScreen';
 import FieldScene from './components/FieldScene';
 import FieldAtlas, { FieldNavigator } from './components/FieldAtlas';
+import CompanionStudio from './components/CompanionStudio';
 import { useFieldWalk } from './hooks/useFieldWalk';
 import ModelPortrait from './components/ModelPortrait';
 import { useCombatMetrics } from './hooks/useCombatMetrics';
@@ -8,7 +9,7 @@ import { executeTurn as executeKingdomTurn } from './data/kingdomWar';
 const CombatMetricsScreen = lazyScreen(() => import(/* webpackChunkName: "combat-metrics" */ './components/screens/CombatMetricsScreen'));
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 import { flushSync } from 'react-dom';
-import { Sparkles, Shield, Swords, Route, HeartPulse, Users, Pill, Cherry, ChevronUp, ChevronDown, Crown, Archive, X, Navigation, Square } from 'lucide-react';
+import { Sparkles, Shield, Swords, Route, HeartPulse, Users, Pill, Cherry, ChevronUp, ChevronDown, Crown, Archive, X, Navigation, Square, Box } from 'lucide-react';
 import { fieldName, findFieldRoute } from './utils/expedition';
 import _ from 'lodash';
 
@@ -11282,6 +11283,7 @@ const useGrowthItem = (petIndex, itemId) => {
     walk.stop();
     setRouteMode(prev => prev === mode ? null : mode);
   };
+  const openStudio = () => { if (!mapInputBlocked && party.length) setFieldLayer('studio'); };
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -20830,7 +20832,9 @@ const renderMenu = () => {
           <div className="panel-card map-lead" style={{padding:'0', background:'rgba(10,20,40,0.5)', borderRadius:'14px', overflow:'hidden', boxShadow:'none', border:'1px solid rgba(143,216,255,0.1)'}}>
             <div style={{height:'4px', background:`linear-gradient(90deg, ${typeColor}, ${typeColor}80)`}} />
             <div style={{padding:'14px', textAlign:'center'}}>
-              <div className="map-lead-sprite" style={{fontSize:'52px', filter:'drop-shadow(0 3px 6px rgba(0,0,0,0.12))', animation:'float 3s ease-in-out infinite', lineHeight:1}}>{renderAvatar(leader)}</div>
+              <button type="button" className="map-lead-sprite" title="伙伴展示" aria-label="伙伴展示" onClick={openStudio}>
+                {renderAvatar(leader)}<span><Box size={14}/>3D</span>
+              </button>
               <div style={{fontWeight:'800', fontSize:'14px', color:'#e8f3ff', marginTop:'6px'}}>{leader.name} {leader.isShiny && '✨'}</div>
               <div style={{display:'flex', justifyContent:'center', gap:'4px', marginTop:'4px', marginBottom:'8px'}}>
                 <span style={{background:typeColor, color:'#fff', fontSize:'9px', padding:'1px 6px', borderRadius:'4px', fontWeight:'700'}}>{TYPES[leader.type]?.name || leader.type}</span>
@@ -21687,6 +21691,13 @@ const renderMenu = () => {
 
             {/* 右侧：坐标 + 设置 */}
             <div style={{ display:'flex', alignItems:'center', gap:'8px' }}>
+              {!!party.length && <button type="button" className="field-squad" onClick={openStudio} title="伙伴展示" aria-label="伙伴展示">
+                <Box size={16}/>3D
+                <span>{party.slice(0,6).map((p,i) => {
+                  const ratio = Math.max(0,Math.min(1,p.currentHp/Math.max(1,getStats(p).maxHp)));
+                  return <i key={p.uid || i} style={{'--hp':`${ratio*100}%`,color:ratio>.5 ? '#6ada8d' : ratio>.2 ? '#ffb452' : '#ff6f67'}}/>;
+                })}</span>
+              </button>}
               <button type="button" className="grid-settings-btn" onClick={() => setView('settings')} title="游戏设置" style={{
                 fontSize:'14px', lineHeight:1, padding:'4px 8px', borderRadius:'8px',
                 border:'1px solid rgba(0,0,0,0.08)', background:'rgba(255,255,255,0.75)', cursor:'pointer',
@@ -21900,6 +21911,8 @@ const renderMenu = () => {
               onOpen={() => { if (!mapInputBlocked) setFieldLayer('atlas'); }} />
             {fieldLayer === 'atlas' && <FieldAtlas grid={mapGrid} player={playerPos} name={currentMapInfo.name}
               pattern={mapPixelTheme.pattern} objective={storyObjective} initial={goal} onWalk={startWalk} onClose={() => setFieldLayer(null)} />}
+            {fieldLayer === 'studio' && !!party.length && <CompanionStudio party={party} getStats={getStats}
+              types={TYPES} renderAvatar={renderAvatar} onClose={() => setFieldLayer(null)} />}
           </div>
           <MapCommandDock
             open={commandMenuOpen} setOpen={setCommandMenuOpen}
@@ -24565,19 +24578,6 @@ const renderMenu = () => {
           💾 {autoSaveMsg}
         </div>
       )}
-      {/* 移动端精灵状态栏 - 仅在地图视图显示 */}
-      {view === 'grid_map' && <div className="mobile-party-bar">
-        {party.slice(0,6).map((p,i) => {
-          const s = getStats(p); const hpPct = Math.min(100, Math.round((p.currentHp/Math.max(1,s.maxHp))*100));
-          const hpColor = hpPct > 50 ? '#4caf50' : hpPct > 20 ? '#ff9800' : '#f44336';
-          return <div key={p.uid||i} style={{display:'flex',flexDirection:'column',alignItems:'center',minWidth:'36px'}}>
-            <div style={{fontSize:'14px',lineHeight:1}}>{p.emoji||'❓'}</div>
-            <div style={{width:'32px',height:'3px',borderRadius:'2px',background:'rgba(255,255,255,0.2)',marginTop:'2px',overflow:'hidden'}}>
-              <div style={{width:`${hpPct}%`,height:'100%',background:hpColor,borderRadius:'2px',transition:'width 0.3s'}}/>
-            </div>
-          </div>;
-        })}
-      </div>}
       {/* 快捷键帮助面板 */}
       {showKeyHelp && (
         <div onClick={() => setShowKeyHelp(false)} style={{position:'fixed',inset:0,zIndex:100001,background:'rgba(0,0,0,0.7)',display:'flex',alignItems:'center',justifyContent:'center',backdropFilter:'blur(4px)'}}>

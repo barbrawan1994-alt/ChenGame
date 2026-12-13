@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 
 // Unit diameters, Y up, +Z faces the camera. All instances in a batch share geometry.
-export function modelKit() {
+export function modelKit(closeUp = false) {
   const palm = new THREE.ConeGeometry(.5, 1, 8);
   const shapes = {
     box: new THREE.BoxGeometry(), leaf: new THREE.OctahedronGeometry(.5),
     rock: new THREE.DodecahedronGeometry(.5), tuft: new THREE.IcosahedronGeometry(.5, 1),
-    ball: new THREE.SphereGeometry(.5, 16, 12), cylinder: new THREE.CylinderGeometry(.5, .5, 1, 16),
+    ball: new THREE.SphereGeometry(.5, closeUp ? 32 : 16, closeUp ? 24 : 12),
+    cylinder: new THREE.CylinderGeometry(.5, .5, 1, closeUp ? 48 : 16),
     cone: palm, blade: new THREE.ConeGeometry(.5, 1, 4),
     roof: new THREE.CylinderGeometry(.21, .5, 1, 4).rotateY(Math.PI / 4).scale(Math.SQRT2, 1, Math.SQRT2),
     ring: new THREE.TorusGeometry(.48, .022, 6, 36).rotateX(Math.PI / 2),

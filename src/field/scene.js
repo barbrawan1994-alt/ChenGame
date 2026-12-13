@@ -70,6 +70,10 @@ export function createField(host, onFailure) {
   }
 
   function setMarkers() {
+    if (pointer?.target !== canvas) {
+      pointer = null;
+      reticle.hidden = true;
+    }
     marks.splice(0).forEach(({el}) => el.remove());
     const mark = (x,z,y,kind,label,title) => {
       const el = document.createElement('span');
@@ -254,7 +258,10 @@ export function createField(host, onFailure) {
   }
   function select(event) {
     const cell = pick(event);
-    if (cell) data.onWalk(cell);
+    if (!cell) return;
+    pointer = null;
+    reticle.hidden = true;
+    data.onWalk(cell);
   }
   const observer = new ResizeObserver(resize);
   observer.observe(host);
