@@ -1,13 +1,15 @@
 import { lazyScreen } from './components/LazyScreen';
 import FieldScene from './components/FieldScene';
+import FieldAtlas, { FieldNavigator } from './components/FieldAtlas';
+import { useFieldWalk } from './hooks/useFieldWalk';
 import ModelPortrait from './components/ModelPortrait';
 import { useCombatMetrics } from './hooks/useCombatMetrics';
 import { executeTurn as executeKingdomTurn } from './data/kingdomWar';
 const CombatMetricsScreen = lazyScreen(() => import(/* webpackChunkName: "combat-metrics" */ './components/screens/CombatMetricsScreen'));
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 import { flushSync } from 'react-dom';
-import { Sparkles, Shield, Swords, Route, HeartPulse, Users, Pill, Cherry, ChevronUp, ChevronDown, Crown, Archive, X } from 'lucide-react';
-import { findFieldRoute } from './utils/expedition';
+import { Sparkles, Shield, Swords, Route, HeartPulse, Users, Pill, Cherry, ChevronUp, ChevronDown, Crown, Archive, X, Navigation, Square } from 'lucide-react';
+import { fieldName, findFieldRoute } from './utils/expedition';
 import _ from 'lodash';
 
 import { shouldForestVineBlock, shouldGravitySkip, calcFireHeatPPExtra, applyStarShieldDamage, calcResidualStatusDamage, processDomainTurnStart, processBossMechanicsTurnEnd, getBossRageMult, getMirrorLakeMove, queueMirrorEcho, processWindTowerFollowUp, isDarkMoonHidden, canDarkMoonScout, applyMirrorEchoRecoil, applyParasiteHealRedirect, checkMirrorCloneReflect } from './utils/pveBattleRules';
@@ -1487,7 +1489,19 @@ const [fusionParent, setFusionParent] = useState(null); // 融合父本
   });
   const [playerPos, setPlayerPos] = useState(() => sanitizeSavedPlayerPos(savedData.savedPlayerPos));
   const [routeMode, setRouteMode] = useState(null);
-  useEffect(() => { setRouteMode(null); }, [currentMapId]);
+  const [fieldLayer, setFieldLayer] = useState(null);
+  const [encounter, setEncounter] = useState(null);
+  useEffect(() => { setRouteMode(null); setFieldLayer(null); }, [currentMapId]);
+  useEffect(() => { if (view !== 'grid_map') setFieldLayer(null); }, [view]);
+  useEffect(() => {
+    if (!encounter) return;
+    const timer = window.setTimeout(() => {
+      setEncounter(null);
+      encounter.run();
+    }, encounter.delay);
+    return () => window.clearTimeout(timer);
+  }, [encounter]);
+  const queueEncounter = (run, delay = 200) => setEncounter({run, delay});
   const [playerFacing, setPlayerFacing] = useState(['up', 'down', 'left', 'right'].includes(savedData.savedPlayerFacing) ? savedData.savedPlayerFacing : 'down');
   const mapMoveLockRef = useRef(false);
   const postBattleSafeStepsRef = useRef(0);
@@ -1547,7 +1561,7 @@ const [showAvatarSelector, setShowAvatarSelector] = useState(false);
 // 【新增】全局探索日志状态
   const [globalLogs, setGlobalLogs] = useState([
     { time: '系统', msg: '欢迎来到超级精灵 RPG 世界！' },
-    { time: '系统', msg: '请使用方向键或 WASD 移动。' }
+    { time: '系统', msg: '点击地面、方向键或 WASD 均可移动。' }
   ]);
    const [messageBox, setMessageBox] = useState(null); 
    const [mapToast, setMapToast] = useState(null);
@@ -10744,7 +10758,7 @@ const useGrowthItem = (petIndex, itemId) => {
               showMapToast('🫧', '水底宝箱', `发现古老宝箱！+${pearlGold.toLocaleString()} 金币`, 2500);
               return;
            } else if (surfRoll < 0.30) {
-              setTimeout(() => startBattle(null, 'water_special'), 200);
+              queueEncounter(() => startBattle(null, 'water_special'));
               return;
            } else if (surfRoll < 0.45) {
               const smallGold = _.random(100, 500);
@@ -10795,7 +10809,7 @@ const useGrowthItem = (petIndex, itemId) => {
               updateAchStat({ totalGoldEarned: mineralGold });
               showMapToast('⛏️', '采集矿物', `矿物碎片 +${mineralGold} 金币`, 2500);
            } else if (mineRoll < 0.85) {
-              setTimeout(() => startBattle(null, 'rock_special'), 200);
+              queueEncounter(() => startBattle(null, 'rock_special'));
            } else {
               const healAmt = 30;
               const newParty = [...party];
@@ -10845,7 +10859,7 @@ const useGrowthItem = (petIndex, itemId) => {
           }
           const godId = _.sample(godPool);
           showMapToast('⚡', '祭坛召唤！', '强烈能量爆发！传说精灵出现！', 2000);
-          setTimeout(() => startBattle({ id: currentMapId, name: '被祭坛召唤的神兽', lvl: [mapLv, mapLv], pool: [godId], drop: 5000 }, 'wild_god'), 1500);
+          queueEncounter(() => startBattle({ id: currentMapId, name: '被祭坛召唤的神兽', lvl: [mapLv, mapLv], pool: [godId], drop: 5000 }, 'wild_god'), 1500);
         }
         return;
       }
@@ -10943,7 +10957,7 @@ const useGrowthItem = (petIndex, itemId) => {
         if (mapInfo) {
           setMapGrid(prev => { const g = prev.map(r => [...r]); g[y][x] = 2; return g; });
           showMapToast('⚔️', '精英训练家！', '前方有一位强大的训练家！');
-          setTimeout(() => startBattle(mapInfo, 'trainer'), 300);
+          queueEncounter(() => startBattle(mapInfo, 'trainer'), 300);
         } else {
           showMapToast('❓', '异常', '地图数据加载失败', 2000);
         }
@@ -10958,7 +10972,7 @@ const useGrowthItem = (petIndex, itemId) => {
         if (mapInfo) {
           setMapGrid(prev => { const g = prev.map(r => [...r]); g[y][x] = 2; return g; });
           showMapToast('🏴', '赏金猎人！', '击败他可获得双倍金币和经验！');
-          setTimeout(() => startBattle({...mapInfo, isBounty: true}, 'trainer'), 300);
+          queueEncounter(() => startBattle({...mapInfo, isBounty: true}, 'trainer'), 300);
         } else {
           showMapToast('❓', '异常', '地图数据加载失败', 2000);
         }
@@ -11165,7 +11179,7 @@ const useGrowthItem = (petIndex, itemId) => {
         if (terr && terr.owner !== kingdomWar.faction && terr.owner !== 'neutral') {
           const kwRate = terr.contested ? 0.12 : 0.06;
           if (Math.random() < kwRate) {
-            setTimeout(() => startBattle(mapInfo, 'kingdom_war'), 200);
+            queueEncounter(() => startBattle(mapInfo, 'kingdom_war'));
             return;
           }
         }
@@ -11188,16 +11202,16 @@ const useGrowthItem = (petIndex, itemId) => {
               (kingdomWar.recruitedGenerals || []).map(g => g.id)
             );
             if (gen) {
-              setTimeout(() => startBattle(mapInfo, 'general', { generalData: gen }), 200);
+              queueEncounter(() => startBattle(mapInfo, 'general', { generalData: gen }));
             } else {
-              setTimeout(() => startBattle(mapInfo, 'trainer'), 200);
+              queueEncounter(() => startBattle(mapInfo, 'trainer'));
             }
           } else {
-            setTimeout(() => startBattle(mapInfo, 'trainer'), 200);
+            queueEncounter(() => startBattle(mapInfo, 'trainer'));
           }
       } else if (roll < trainerRate + encounterRate) {
           const isDouble = party.filter(p => p.currentHp > 0).length >= 2 && Math.random() < 0.12;
-          setTimeout(() => startBattle(mapInfo, isDouble ? 'wild_double' : 'wild'), 200);
+          queueEncounter(() => startBattle(mapInfo, isDouble ? 'wild_double' : 'wild'));
       }
     }
   }, [playerPos, mapGrid, currentMapId, mapProgress, badges, inventory, storyProgress, storyStep, kingdomWar, party]);
@@ -11208,7 +11222,7 @@ const useGrowthItem = (petIndex, itemId) => {
     setView('world_map');
   };
 
-  const mapInputBlocked = view !== 'grid_map' || commandMenuOpen || shopMode || pcMode || isDialogVisible ||
+  const mapInputBlocked = view !== 'grid_map' || !!encounter || !!fieldLayer || commandMenuOpen || shopMode || pcMode || isDialogVisible ||
     fusionMode || teamMode || activityModal || merchantItems || activityCenter || pvpMode ||
     ecoPanelOpen || fusionHubOpen || confirmModal || viewStatPet || equipModalOpen ||
     gymEntryModal || ecoCrisisModal || ecoBranchModal || ecoRouteModal || nonCombatModal ||
@@ -11255,11 +11269,26 @@ const useGrowthItem = (petIndex, itemId) => {
       }
   };
 
+  const walk = useFieldWalk({ grid:mapGrid, mapId:currentMapId, player:playerPos, blocked:!!mapInputBlocked,
+    perform:performMapAction, unavailable:() => showMapToast('!', '无法抵达', '前方有障碍或必经事件', 1600) });
+  const startWalk = cell => {
+    if (mapInputBlocked && fieldLayer !== 'atlas') return;
+    setFieldLayer(null);
+    setRouteMode(null);
+    walk.start(cell);
+  };
+  const previewRoute = mode => {
+    if (mapInputBlocked) return;
+    walk.stop();
+    setRouteMode(prev => prev === mode ? null : mode);
+  };
+
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey &&
           !confirmModal && !viewStatPet && !petPicker && !messageBox && !equipModalOpen && !fruitPickModal && !showKeyHelp) {
-        if (view === 'grid_map' && teamMode) setTeamMode(false);
+        if (!mapInputBlocked && walk.target) walk.stop();
+        else if (view === 'grid_map' && teamMode) setTeamMode(false);
         else if (view === 'bag') {
           if (selectedBagItem) setSelectedBagItem(null);
           else if (bagSearch || bagCategory !== '全部') { setBagSearch(''); setBagCategory('全部'); }
@@ -11277,6 +11306,7 @@ const useGrowthItem = (petIndex, itemId) => {
       const action = actions[e.key] || actions[e.key.toLowerCase()];
       if (!action || (action === 'interact' && e.repeat)) return;
       e.preventDefault();
+      walk.stop();
       performMapAction(action);
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -20827,7 +20857,7 @@ const renderMenu = () => {
               </div>
               {ppMax > 0 && <button type="button" className="field-pp" aria-pressed={routeMode === 'heal'}
                 title={['本体招式 · 定位精灵中心', ...moves.map(m => `${m.name}  ${m.pp}/${m.maxPP}`)].join('\n')}
-                onClick={() => setRouteMode(mode => mode === 'heal' ? null : 'heal')}>
+                onClick={() => previewRoute('heal')}>
                 PP <meter value={pp} max={ppMax} low={ppMax * .25} high={ppMax * .5} optimum={ppMax} />
                 <span>{pp}/{ppMax}</span>
               </button>}
@@ -21564,11 +21594,12 @@ const renderMenu = () => {
       storyStep,
       { x: GRID_W - 2, y: GRID_H - 2 }
     );
-    const route = routeMode === 'heal' ? findFieldRoute(mapGrid, playerPos)
+    const route = walk.target ? walk.path : routeMode === 'heal' ? findFieldRoute(mapGrid, playerPos)
       : routeMode === 'story' && storyObjective ? findFieldRoute(mapGrid, playerPos, storyObjective) : null;
-    const goal = routeMode === 'heal' ? route?.[route.length - 1] : storyObjective;
+    const goal = walk.target || (routeMode === 'heal' ? route?.[route.length - 1] : storyObjective);
     const routeCells = new Set(route?.map(cell => `${cell.x},${cell.y}`));
-    const routeTitle = routeMode === 'heal' ? '精灵中心 · 免费恢复' : storyObjective?.name || '本区暂无主线';
+    const routeTitle = walk.target ? fieldName(mapGrid, walk.target, storyObjective)
+      : routeMode === 'heal' ? '精灵中心 · 免费恢复' : storyObjective?.name || '本区暂无主线';
     const theme = THEME_CONFIG[currentMapInfo.type] || THEME_CONFIG.grass;
     const mapPixelTheme = getMapPixelTheme(currentMapInfo);
     
@@ -21585,6 +21616,7 @@ const renderMenu = () => {
       <div
         className={`screen grid-screen game-ui-wrapper grid-screen-redesign ${theme.cssClass} map-biome-${mapPixelTheme.biome} map-pattern-${mapPixelTheme.pattern}`}
         data-map-name={currentMapInfo?.name || '未知区域'}
+        inert={encounter ? '' : undefined}
         data-map-biome={mapPixelTheme.label}
         style={{
           ...mapPixelTheme.vars,
@@ -21670,12 +21702,15 @@ const renderMenu = () => {
           </div>
           <div className="grid-quest-banner field-route">
             <button type="button" disabled={!storyObjective} aria-pressed={routeMode === 'story' && !!storyObjective}
-              title="切换主线路线" onClick={() => setRouteMode(mode => mode === 'story' ? null : 'story')}><Route size={15}/>主线</button>
+              title="切换主线路线" onClick={() => previewRoute('story')}><Route size={15}/>主线</button>
             <button type="button" aria-pressed={routeMode === 'heal'} title="切换最近的精灵中心路线"
-              onClick={() => setRouteMode(mode => mode === 'heal' ? null : 'heal')}><HeartPulse size={15}/>补给</button>
+              onClick={() => previewRoute('heal')}><HeartPulse size={15}/>补给</button>
             <strong title={routeTitle}>{routeTitle}</strong>
             <span>{route ? `${route.length} 步` : routeMode && (storyObjective || routeMode === 'heal') ? '暂无直达路线' : ''}
-              {goal && `  (${goal.x}, ${goal.y})`}</span>
+              {goal && <small> ({goal.x}, {goal.y})</small>}</span>
+            {walk.target ? <button type="button" className="walk-stop" onClick={walk.stop} title="停止行走"><Square size={13} fill="currentColor"/>停止</button>
+              : goal && <button type="button" className="walk-go" onClick={() => startWalk(goal)} disabled={!!mapInputBlocked || (routeMode && !route?.length)}
+                title={`前往${routeTitle}`}><Navigation size={14} />前往</button>}
           </div>
           {/* 视口与寻路共用同一份地图坐标 */}
           <div className="grid-viewport-v2 map-viewport-frame" ref={mapViewportRef} style={{
@@ -21687,6 +21722,7 @@ const renderMenu = () => {
             {mapGrid.length > 0 && <FieldScene grid={mapGrid} mapId={currentMapId} theme={mapPixelTheme} player={playerPos}
               facing={playerFacing} leader={party.find(p => p?.currentHp > 0) || party[0]}
               objective={storyObjective} route={route} phase={timePhase} weather={currentWeatherKey}
+              onWalk={startWalk} paused={!!fieldLayer} blocked={!!mapInputBlocked}
               renderFallback={() => {
               const vpW = mapViewportSize.width;
               const vpH = mapViewportSize.height;
@@ -21820,11 +21856,12 @@ const renderMenu = () => {
                     content = (<div className="npc-icon npc-enemy npc-lv3"><div className="npc-head" /><div className="npc-body" /><div className="npc-bubble" style={{background:'#FF9800'}}>💰</div></div>);
                   }
 
-                  const tileTitle = type === 7 ? '高草丛 (遇敌率高)' : type === 5 ? '沙地 (遇敌率低)' : type === 2 ? '平地 (遇敌率中)' : type === 8 ? '精灵中心 (免费回复)' : type === 9 ? (storyObjective?.kind === 'gym' && storyObjective.x === wx && storyObjective.y === wy ? '道馆（当前主线目标）' : '道馆') : type === 4 ? '宝箱' : undefined;
+                  const tileTitle = fieldName(mapGrid, {x:wx,y:wy}, storyObjective);
                   cells.push(
                     <div key={`${vx}-${vy}`}
                       className={`mt-cell ${tileClass}`}
                       title={tileTitle}
+                      onClick={() => startWalk({x:wx,y:wy})}
                       style={{width:TILE_SZ, height:TILE_SZ, animationDelay: type===7||type===3 ? `${seed*0.15}s` : undefined}}
                     >
                       {content}
@@ -21859,6 +21896,10 @@ const renderMenu = () => {
             {/* 环境层只覆盖地图画面，不再压暗标题、任务、侧栏与底部菜单。 */}
             {renderEnvironmentOverlay('map')}
             <div className="map-vignette" />
+            <FieldNavigator grid={mapGrid} player={playerPos} pattern={mapPixelTheme.pattern} objective={storyObjective} route={route}
+              onOpen={() => { if (!mapInputBlocked) setFieldLayer('atlas'); }} />
+            {fieldLayer === 'atlas' && <FieldAtlas grid={mapGrid} player={playerPos} name={currentMapInfo.name}
+              pattern={mapPixelTheme.pattern} objective={storyObjective} initial={goal} onWalk={startWalk} onClose={() => setFieldLayer(null)} />}
           </div>
           <MapCommandDock
             open={commandMenuOpen} setOpen={setCommandMenuOpen}
@@ -24543,7 +24584,8 @@ const renderMenu = () => {
           <div onClick={e=>e.stopPropagation()} style={{background:'linear-gradient(145deg,#1a1a2e,#16213e)',borderRadius:20,padding:'28px 32px',maxWidth:360,width:'90%',color:'#fff',boxShadow:'0 16px 48px rgba(0,0,0,0.5)'}}>
             <div style={{fontSize:18,fontWeight:800,marginBottom:16,textAlign:'center'}}>⌨️ 快捷键一览</div>
             {[
-              ['WASD / 方向键', '移动'],
+              ['WASD / 方向键', '移动或接管行走'],
+              ['单击地面 / 地标', '前往目标，Esc 停步'],
               ['空格', '与面前的NPC/地块交互'],
               ['空格 (对话中)', '推进对话'],
               ['M / T / B / 斜杠', '地图、队伍、背包、搜索'],

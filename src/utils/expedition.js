@@ -2,7 +2,23 @@ const badgesByType = { gold: 2, exp: 1, stone: 5, stat: 5, gold_pro: 6, shiny_hu
 const luckyNatures = new Set(['naive', 'hasty', 'quirky', 'serious', 'hardy', 'jolly', 'timid', 'modest', 'adamant', 'bold']);
 
 // Interaction tiles can end a route, but cannot be used as shortcuts.
-const transitTiles = new Set([0, 2, 3, 4, 5, 6, 7, 14, 15, 16, 17, 19]);
+const transitTiles = new Set([0, 2, 3, 4, 5, 6, 7, 10, 14, 17, 19, 30]);
+const fieldNames = {
+  1:'树林', 2:'平地', 3:'水域', 4:'宝箱', 5:'沙地', 6:'矿石', 7:'高草丛', 8:'精灵中心', 9:'道馆',
+  11:'突击兵', 12:'干部', 13:'首领', 14:'果树', 15:'祭坛', 16:'旅行商人', 18:'传送阵', 19:'治愈之泉',
+  20:'捕虫大会', 21:'钓鱼大会', 22:'选美大会', 23:'精英训练家', 24:'赏金猎人', 30:'家具宝箱', 99:'主线目标',
+};
+export function fieldName(grid, {x, y}, objective) {
+  if (objective?.x === x && objective.y === y) return objective.name;
+  return fieldNames[grid[y]?.[x]] || '原野';
+}
+
+export function fieldDirection(from, to) {
+  const dx = to.x - from.x, dy = to.y - from.y;
+  if (Math.abs(dx) + Math.abs(dy) !== 1) return null;
+  return dx ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+}
+
 export function findFieldRoute(grid, start, goal) {
   const queue = [{ x: start.x, y: start.y, parent: -1 }];
   const visited = new Set([`${start.x},${start.y}`]);

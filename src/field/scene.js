@@ -2,16 +2,13 @@ import * as THREE from 'three';
 import { buildLandscape } from './landscape';
 import { explorer, modelKit, removeBatch } from './models';
 import { companion } from './companion';
+import { fieldName } from '../utils/expedition';
 
 const elevation = 53 * Math.PI / 180;
 const pitch = Math.sin(elevation), rise = Math.cos(elevation);
 const clamp = THREE.MathUtils.clamp;
 const directions = { up: Math.PI, down: 0, left: -Math.PI/2, right: Math.PI/2 };
-const titles = {
-  1:'树木', 2:'平地 (遇敌率中)', 3:'水域', 4:'宝箱', 5:'沙地 (遇敌率低)', 6:'矿石',
-  7:'高草丛 (遇敌率高)', 8:'精灵中心 (免费回复)', 9:'道馆', 14:'果树', 15:'祭坛',
-  16:'旅行商人', 18:'传送门', 19:'泉水', 23:'精英训练师', 24:'财富训练师', 30:'家具宝箱', 99:'主线目标',
-};
+const heights = {4:.56, 8:1.4, 9:1.6, 14:1.28, 15:.86, 18:.9, 30:.56, 99:.95};
 
 export function createField(host, onFailure) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'low-power' });
@@ -57,6 +54,11 @@ export function createField(host, onFailure) {
   let width = 0, height = 0, scale = 0, cx, cz, raf = 0, previous = 0, time = 0;
   let disposed = false, dirty = true;
   const marks = [];
+  const reticle = document.createElement('div');
+  reticle.className = 'field-reticle';
+  reticle.hidden = true;
+  host.appendChild(reticle);
+  let pointer = null, lastProjection = '';
 
   function clearLandscape() {
     if (!land) return;
@@ -74,6 +76,8 @@ export function createField(host, onFailure) {
       el.className = `scene-pin ${kind}`;
       el.textContent = label;
       el.title = title;
+      el.dataset.x = x;
+      el.dataset.y = z;
       host.appendChild(el);
       marks.push({x,z,y,el});
     };
@@ -82,7 +86,7 @@ export function createField(host, onFailure) {
     land.markers.forEach(({x,z,tile}) => {
       if (goal?.x === x && goal.y === z) return;
       const trade = tile === 16 || tile === 24;
-      mark(x,z,1.61,trade ? 'gold' : tile === 23 ? 'duel' : 'event', trade ? '¤' : '!', titles[tile] || '区域事件');
+      mark(x,z,1.61,trade ? 'gold' : tile === 23 ? 'duel' : 'event', trade ? '¤' : '!', fieldName(data.grid,{x,y:z}));
     });
   }
 
@@ -96,7 +100,7 @@ export function createField(host, onFailure) {
       const routeId = next.route?.map(cell => cell.x+','+cell.y).join(';');
       const leader = next.leader;
       const companionId = `${leader?.id}:${leader?.type}:${leader?.name}:${leader?.isShiny}:${leader?.isFusedShiny}`;
-      dirty ||= rebuild || next.zoom !== data.zoom || next.phase !== data.phase || next.weather !== data.weather ||
+      dirty ||= rebuild || next.paused !== data.paused || next.blocked !== data.blocked || next.zoom !== data.zoom || next.phase !== data.phase || next.weather !== data.weather ||
         data.player !== next.player || data.facing !== next.facing || markerKey !== markerId || routeId !== trailKey || petKey !== companionId;
       data = next;
       if (rebuild) {
@@ -148,7 +152,7 @@ export function createField(host, onFailure) {
     raf = 0;
     if (disposed || !data) return;
     try {
-      if (!width || !height) return;
+      if (!width || !height || data.paused) return;
       const still = motion.matches;
       const dt = Math.min(.07, (now-previous)/1000);
       if (dt < 1/42 && !dirty && !still) { raf = requestAnimationFrame(draw); return; }
@@ -190,6 +194,11 @@ export function createField(host, onFailure) {
         const top = ((z-cz)*pitch - y*rise)*scale + height/2;
         el.style.transform = `translate3d(${Math.round(left)}px,${Math.round(top)}px,0) translate(-50%, -100%)`;
       });
+      if (pointer) {
+        const projection = `${cx.toFixed(3)},${cz.toFixed(3)},${scale.toFixed(2)}`;
+        if (dirty || lastProjection !== projection) highlight();
+        lastProjection = projection;
+      }
       renderer.clear();
       renderer.render(world, camera);
       // A separate depth pass keeps the player and the route readable under tree canopies.
@@ -213,15 +222,45 @@ export function createField(host, onFailure) {
     scale = 0;
     if (!raf) draw(performance.now());
   }
+  function pick(event) {
+    if (!scale || !data || data.blocked) return null;
+    if (event.target.dataset.x) return {x:+event.target.dataset.x, y:+event.target.dataset.y};
+    const rect = canvas.getBoundingClientRect();
+    const column = cx + (event.clientX - rect.left - width/2)/scale;
+    const row = cz + (event.clientY - rect.top - height/2)/scale/pitch;
+    const x = Math.round(column), y = Math.round(row);
+    // Tall buildings and characters project over the cell behind their feet.
+    const tile = data.grid[y+1]?.[x];
+    const h = heights[tile] || ([11,12,13,16,20,21,22,23,24].includes(tile) ? 1.34 : 0);
+    if (h && Math.abs(column-x) < (tile === 8 || tile === 9 ? .54 : .38) && row >= y+1-h*rise/pitch-.1) return {x,y:y+1};
+    return data.grid[y]?.[x] == null ? null : {x,y};
+  }
+  function highlight() {
+    const cell = pointer && pick(pointer);
+    reticle.hidden = !cell;
+    if (!cell) return;
+    const {x,y} = cell;
+    const label = fieldName(data.grid, cell, data.objective);
+    const left = (x-cx)*scale + width/2, top = (y-cz)*scale*pitch + height/2;
+    reticle.classList.toggle('blocked', data.grid[y][x] === 1);
+    reticle.dataset.label = label;
+    reticle.style.cssText = `width:${scale*.91}px;height:${scale*pitch*.91}px;left:${left}px;top:${top}px`;
+  }
   function hover(event) {
-    const x = Math.round(cx + (event.offsetX-width/2)/scale);
-    const z = Math.round(cz + (event.offsetY-height/2)/scale/pitch);
-    const tile = data.grid[z]?.[x];
-    canvas.title = tile == null ? '' : `${titles[tile] || '原野'}  (${x}, ${z})`;
+    pointer = event.type === 'pointerleave' || event.pointerType === 'touch' ? null : {
+      clientX:event.clientX, clientY:event.clientY, target:event.target,
+    };
+    highlight();
+  }
+  function select(event) {
+    const cell = pick(event);
+    if (cell) data.onWalk(cell);
   }
   const observer = new ResizeObserver(resize);
   observer.observe(host);
-  canvas.addEventListener('pointermove', hover);
+  host.addEventListener('pointermove', hover);
+  host.addEventListener('pointerleave', hover);
+  host.addEventListener('click', select);
   motion.addEventListener('change', resize);
   resize();
 
@@ -230,7 +269,10 @@ export function createField(host, onFailure) {
     cancelAnimationFrame(raf);
     observer.disconnect();
     motion.removeEventListener('change', resize);
-    canvas.removeEventListener('pointermove', hover);
+    host.removeEventListener('pointermove', hover);
+    host.removeEventListener('pointerleave', hover);
+    host.removeEventListener('click', select);
+    reticle.remove();
     canvas.removeEventListener('webglcontextlost', onFailure);
     marks.forEach(({el}) => el.remove());
     clearLandscape();
