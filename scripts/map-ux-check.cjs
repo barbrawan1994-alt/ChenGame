@@ -1,8 +1,9 @@
 const assert = require('assert');
+const THREE = require('three');
 const { load } = require('./helpers/project-harness.cjs');
 
 const { createDailyChallenge, getAvailableDailyChallengeTypes, normalizeDailyChallenge, dailyReward, scoreDailyWin } = load('src/utils/dailyChallenge.js');
-const { assessCoverage, dungeonAccess, regionGate, findFieldRoute } = load('src/utils/expedition.js');
+const { assessCoverage, dungeonAccess, regionGate, findFieldRoute, fieldDirection, fieldName } = load('src/utils/expedition.js');
 const date = '2026-12-12';
 const party = [
   { type: 'FIRE', secondaryType: 'WIND' },
@@ -87,3 +88,65 @@ assert.equal(findFieldRoute([[2,2,2,8],[8,2,2,2]], start).length, 1);
 assert.equal(findFieldRoute([[2,8,99],[2,2,2]], start, {x:2,y:0}).length, 4);
 assert.equal(findFieldRoute([[2]], start, start).length, 0);
 console.log('PASS field directions bypass walls and forced events, stop on objectives and prefer the nearest center');
+
+for (const id of [8,9,11,12,13,15,16,18,20,21,22,23,24,99]) {
+  const grid = [[2,id,2],[2,2,2]];
+  const path = findFieldRoute(grid,start,{x:2,y:0});
+  assert.deepStrictEqual(Array.from(path,(cell,i) => fieldDirection(i ? path[i-1] : start,cell)), ['down','right','right','up']);
+  const direct = findFieldRoute(grid,start,{x:1,y:0});
+  assert.equal(direct.length,1);
+  assert.equal(fieldDirection(start,direct[0]),'right');
+}
+assert.equal(fieldDirection(start,start),null);
+assert.equal(fieldDirection(start,{x:5,y:6}),null);
+assert.equal(findFieldRoute([[2,1]],start,{x:1,y:0}),null);
+assert.equal(findFieldRoute([[2,2]],start,{x:2,y:0}),null);
+assert.equal(fieldName([[17]],start),fieldName([[0]],start),'Hidden traps keep their ordinary terrain label');
+assert.equal(fieldName([[9]],start,{...start,name:'story'}),'story');
+console.log('PASS walking emits adjacent steps only, honors explicit destinations and avoids forced events in transit');
+
+// All species can lead the party, even those with a custom 2D portrait.
+const { modelKit, removeBatch } = load('src/field/models.js');
+const { companion, rigCompanion } = load('src/field/companion.js');
+const { POKEDEX } = load('src/data/pets.js');
+const kit = modelKit();
+const bounds = new THREE.Box3();
+const silhouettes = new Set();
+for (const pet of Object.values(POKEDEX)) {
+  const model = kit.batch(add => companion(add, pet));
+  bounds.setFromObject(model);
+  assert.ok(!bounds.isEmpty() && bounds.min.y > -.15 && bounds.max.y < 4, `Invalid field bounds for ${pet.id}`);
+  for (const mesh of model.children) {
+    assert.ok(mesh.instanceMatrix.array.every(Number.isFinite), `Invalid geometry for ${pet.id}`);
+    assert.ok(mesh.instanceColor.array.every(Number.isFinite), `Invalid color for ${pet.id}`);
+  }
+  silhouettes.add(model.children.map(mesh => `${mesh.geometry.type}:${mesh.count}`).join(','));
+  removeBatch(model);
+}
+kit.dispose();
+assert.ok(silhouettes.size >= 8, 'Companion silhouettes should vary across the roster');
+console.log(`PASS ${Object.keys(POKEDEX).length} field companions have finite meshes, colors and valid bounds`);
+
+const studio = modelKit(true);
+for (const name of ['龙','花','鸟','狐','熊','蝶','兔','鹿','鱼','球','石']) {
+  const pet = { name, id:1, type:'GRASS' };
+  const model = studio.batch(add => companion(add,pet));
+  const rig = rigCompanion(studio,pet);
+  const count = root => {
+    let pieces = 0;
+    root.traverse(child => { if (child.isInstancedMesh) pieces += child.count; });
+    return pieces;
+  };
+  assert.equal(count(rig.root),count(model),'Rigging preserves every part of the portrait');
+  rig.pose(.245,0);
+  assert.equal(rig.root.children.filter(node => node.scale.y < .1).length,2,'Both eyes close');
+  rig.pose(1,1);
+  assert.ok(rig.root.children.every(node => node.scale.y > .99),'Both eyes reopen');
+  rig.root.updateMatrixWorld();
+  rig.root.traverse(node => assert.ok(node.matrixWorld.elements.every(Number.isFinite)));
+  if (name === '龙') assert.ok(rig.root.children.filter(node => node.rotation.y !== 0).length >= 3,'Wings and tail move');
+  removeBatch(rig.root);
+  removeBatch(model);
+}
+studio.dispose();
+console.log('PASS all 11 studio silhouettes retain their parts, blink and pose with finite transforms');

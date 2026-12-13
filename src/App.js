@@ -1,11 +1,16 @@
 import { lazyScreen } from './components/LazyScreen';
+import FieldScene from './components/FieldScene';
+import FieldAtlas, { FieldNavigator } from './components/FieldAtlas';
+import CompanionStudio from './components/CompanionStudio';
+import { useFieldWalk } from './hooks/useFieldWalk';
+import ModelPortrait from './components/ModelPortrait';
 import { useCombatMetrics } from './hooks/useCombatMetrics';
 import { executeTurn as executeKingdomTurn } from './data/kingdomWar';
 const CombatMetricsScreen = lazyScreen(() => import(/* webpackChunkName: "combat-metrics" */ './components/screens/CombatMetricsScreen'));
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 import { flushSync } from 'react-dom';
-import { Sparkles, Shield, Swords, Route, HeartPulse, Users, Pill, Cherry, ChevronUp, ChevronDown, Crown, Archive, X } from 'lucide-react';
-import { findFieldRoute } from './utils/expedition';
+import { Sparkles, Shield, Swords, Route, HeartPulse, Users, Pill, Cherry, ChevronUp, ChevronDown, Crown, Archive, X, Navigation, Square, Box } from 'lucide-react';
+import { fieldName, findFieldRoute } from './utils/expedition';
 import _ from 'lodash';
 
 import { shouldForestVineBlock, shouldGravitySkip, calcFireHeatPPExtra, applyStarShieldDamage, calcResidualStatusDamage, processDomainTurnStart, processBossMechanicsTurnEnd, getBossRageMult, getMirrorLakeMove, queueMirrorEcho, processWindTowerFollowUp, isDarkMoonHidden, canDarkMoonScout, applyMirrorEchoRecoil, applyParasiteHealRedirect, checkMirrorCloneReflect } from './utils/pveBattleRules';
@@ -123,8 +128,7 @@ import { RACE_CONFIG, getMedianSpeed, resolveRaceContest, getRaceReward } from '
 import { normalizeDailyChallenge, scoreDailyWin, dailyReward, getAvailableDailyChallengeTypes } from './utils/dailyChallenge';
 import { chooseAutoAction } from './utils/battleTactics';
 import ACHIEVEMENTS, { ACH_CATEGORY, ACH_RARITY, DEFAULT_ACH_STATS, normalizeUnlockedAchievementIds, normalizeAchievementTitles, normalizeCurrentAchievementTitle } from './data/achievements';
-import { generateSprite } from './SpriteGenerator';
-import { getSpriteUrl, getSpriteFallbackUrls, TRAINER_SPRITES, NPC_SPRITES, getNpcSprite } from './SpriteMap';
+import { getSpriteUrl, TRAINER_SPRITES, NPC_SPRITES, getNpcSprite } from './SpriteMap';
 import { SECT_DB, SECT_CHIEFS_CONFIG, SECT_TEAMS, SECT_COUNT, TIME_PHASES, WEATHERS, MAPS, MAIN_GYM_BADGE_COUNT, LEAGUE_UNLOCK_STORY_INDEX, LEGEND_OBTAIN_RULES, PLAYABLE_STORY_SCRIPT as STORY_SCRIPT, MAIN_STORY_FINAL_INDEX, TRAINER_NAMES, CHALLENGES, CONTEST_CONFIG, DUNGEONS, MOON_DEMONS, NEW_GOD_IDS, FINAL_GOD_IDS, LEGENDARY_POOL, HIGH_TIER_POOL, ROCK_POOL, WATER_POOL, JJK_CHALLENGES, ATTR_CHALLENGES, DOUBLE_CHALLENGES, KW_EQUIPMENT, ARENA_RANKS, ARENA_SEASON_REWARDS, ARENA_WEEKLY_RULES, ARENA_TICKET_PRICE, ARENA_DAILY_FREE_TICKETS, DEFAULT_ARENA_STATE, arenaPreviewSeed, mulberry32, getArenaWeekTypes, resolveArenaResult, resolveArenaDailyRefresh, addArenaTickets, EXPEDITION_ZONES, EXPEDITION_EVENTS, EXPEDITION_BRANCH_EVENTS, DEFAULT_EXPEDITIONS, calcExpeditionBonus, pickExpeditionBranchEvent, MINE_ORES, MINE_TILES, MINE_EXCHANGE, MINE_GRID_SIZE, MINE_MAX_ENERGY, MINE_REGEN_INTERVAL, MINE_REQ_BADGES, DEFAULT_MINE_STATE, generateMineGrid, generateDailyBounties, getMasterChestReward, DEFAULT_BOUNTY_BOARD, TRAINING_CAMPS, TRAINING_TIERS, TRAINING_MAX_SLOTS, TRAINING_REQ_BADGES, TRAINING_EVENTS, DEFAULT_TRAINING_STATE, settleTrainingPet, WORLD_BOSSES, WORLD_BOSS_MAX_ATTEMPTS, WORLD_BOSS_REQ_BADGES, DEFAULT_WORLD_BOSS_STATE, getTodayBoss, scaleBossHp, scaleBossLevel, resolveWorldBossResult, getInfinityFloorModifier, isInfinityMilestoneFloor, getInfinityMilestoneReward, getSpiritDomainByMapId, getSpiritDomainRule, getEcoCrisisByMapId, getEcoCrisisById, normalizeEcoCrisisState, isMapEcoRestored, parseBossRouteModifiers, MORAL_BRANCHES, getMoralBranch, checkBranchRequirements, checkRouteRequirements, getActiveEcoEventForMap, getDefaultEcologyForMap, applyEcologyDelta, getEcologyTier, ECO_METRIC_LABELS, getRegionStage, REGION_CHAINS, applyRegionChains, getAdaptationMult, getEcoLinkedBoss, ECO_LINKED_BOSSES, inferPetTags, reduceFatigue, INFINITY_ROUTE_TYPES, pickRouteOptions, SPIRIT_BLESSINGS, SKILL_MUTATIONS, normalizeInfinityRunState, resolveInfinityRunEntries, buildInfinityBattleParty, restoreInfinityPartyAfterBattle, getInfinityTeamReadiness, isResumableInfinityRun, getAvailableInfinityRewardOptions, pickInfinityRewardOptions, RESCUE_EVENTS, ENV_PUZZLES, getRescueEventsForMap, getPuzzlesForMap, getObservationsForMap, getBondingQuestById, checkBondingStepRequirements, checkBondingEcology, BONDING_STEP_TYPES, DEFAULT_SANCTUARY, getFacilityDef, calcSanctuaryEcoBonus, getSanctuaryUpgradeCost, GENERAL_PVE_TACTICS, KINGDOM_PVE_TASKS, AWAKENING_TIERS, calcFusionPveBonuses, checkJutsuPetSynergy, getSectEcoRole, checkAwakeningTier, applyAwakeningTierToPet, getJutsuRealmById, getFruitSeaZoneById, getSectRealmById, getAvailableSectRealms, getBattlefieldById, BOSS_STAT_MULTIPLIER, BOSS_HP_MULTIPLIER, getCalamityById, getCalamityWeekKey, CANYON_CHAPTER_ID, CANYON_VARS_DEFAULT, CANYON_VAR_LABELS, applyCanyonVarDelta, getCanyonBossModifiers, resolveCanyonEnding, getCanyonRegionLabel, getCanyonStepUnlocks, GHOST_CHAPTER_ID, GHOST_VARS_DEFAULT, GHOST_VAR_LABELS, applyGhostVarDelta, getGhostBossModifiers, resolveGhostEnding, getGhostRegionLabel, getGhostStepUnlocks, SEAL_CHAPTER_ID, SEAL_VARS_DEFAULT, SEAL_VAR_LABELS, applySealVarDelta, getSealBossModifiers, resolveSealEnding, getSealRegionLabel, getSealStepUnlocks, PLAYER_STYLES, BREATHING_PVE_STYLES, KINGDOM_POSITIONS, calcCrossSystemPveBonuses, mergePveBonuses, DEFAULT_SECT_PLAYER_STATE, DEFAULT_SECT_RESOURCES, SECT_RANKS, SECT_JOIN_REQ_BADGES, SECT_SUB_SECT_REQ_RANK, SECT_SWITCH_REP_COST, SECT_XINFA, SECT_RESOURCE_LABELS, SECT_JIANGHU_EVENTS, getSectRankByRep, getSectRankInfo, getMartialArtById, getSectMartialArts, getXinfaTier, generateSectDailyTasks, getActiveJianghuEvent, calcSectKingdomPowerBonus } from './data';
 import { getPlayerSectCombatContext, applyXinfaDamageMods, applyMartialArtEffect, getAvailableMartialMoves, gainSectMomentum, spendSectMomentum, initBattleSectState, SECT_MOMENTUM_PER_CRIT, SECT_MOMENTUM_PER_DODGE, SECT_MOMENTUM_PER_REFLECT, SECT_MOMENTUM_PER_KILL, onSectDodge, onSectHeal, applySectDeathSave, applySectShieldAbsorb } from './utils/sectLogic';
 import {
@@ -1368,7 +1372,7 @@ const [pendingTask, setPendingTask] = useState(null);
     if (!url || !url.startsWith('http')) {
       return <span style={{fontSize: size * 0.75}}>{url || '🧢'}</span>;
     }
-    return <img src={url} alt="avatar" style={{width: size, height: size, objectFit: 'contain', imageRendering: 'auto'}} onError={e => { e.target.style.display='none'; }} />;
+    return <ModelPortrait key={url} role="trainer" alt="训练师" size={size} art={url === TRAINER_SPRITES[0].url ? undefined : url} />;
   };
 
   const generatePetVisual = (pet) => {
@@ -1381,27 +1385,13 @@ const [pendingTask, setPendingTask] = useState(null);
       return { type: 'image', url: imgUrl, emoji: pet.emoji };
     }
     
-    const spriteUrl = getSpriteUrl(pet);
-    if (spriteUrl) {
-      return { type: 'image', url: spriteUrl, emoji: pet.emoji };
-    }
-
-    const pixelUrl = generateSprite(pet, POKEDEX);
-    if (pixelUrl) {
-      return { type: 'pixel', url: pixelUrl };
-    }
-    
-    return { type: 'emoji', emoji: pet.emoji || '🐾' };
+    return { type: 'model' };
   };
   
   const renderAvatar = (pet, isEnemy = false, variant = 'avatar') => {
     if (!pet) return null;
     const visual = generatePetVisual(pet, variant);
     
-    if (visual.type === 'image' || visual.type === 'pixel') {
-      const fallbackUrls = [visual.url, ...getSpriteFallbackUrls(pet).filter(url=>url!==visual.url)];
-      const tc = TYPES[pet.type]?.color || '#999';
-      const isDigimon = visual.url && visual.url.includes('digi-api.com');
       return (
         <div style={{
           position: 'relative',
@@ -1411,39 +1401,7 @@ const [pendingTask, setPendingTask] = useState(null);
           minHeight: variant === 'portrait' ? '1.4em' : '1em',
           aspectRatio: variant === 'portrait' ? '2 / 3' : '1 / 1',
         }}>
-          <img key={visual.url}
-            src={visual.url} 
-            alt={pet.name} 
-            className={visual.type === 'pixel' ? 'pet-avatar-pixel' : (isDigimon ? 'pet-avatar-img pet-avatar-digimon' : 'pet-avatar-img')}
-            style={{ position: 'absolute', inset: 0, zIndex: 1, opacity: 0 }}
-            onLoad={e => {
-              e.target.style.opacity = '1';
-              const fb = e.target.parentElement?.querySelector('.avatar-fallback');
-              if (fb) fb.style.display = 'none';
-            }}
-            onError={e => {
-              const img = e.target;
-              const tried = parseInt(img.dataset.retryIdx || '0', 10);
-              const nextUrl = fallbackUrls[tried + 1];
-              if (nextUrl && img.src !== nextUrl) {
-                img.dataset.retryIdx = String(tried + 1);
-                img.src = nextUrl;
-              } else {
-                img.style.display = 'none';
-                const fb = img.parentElement?.querySelector('.avatar-fallback');
-                if (fb) fb.style.display = 'flex';
-              }
-            }}
-          />
-          <div className="avatar-fallback" style={{
-            display:'flex', position:'absolute', inset:0, zIndex:0, width:'100%', height:'100%', alignItems:'center', justifyContent:'center',
-            background: `linear-gradient(135deg, ${tc}40, ${tc}15)`,
-            borderRadius: variant === 'portrait' ? '8px' : variant === 'compact' ? '6px' : '50%',
-            fontSize: variant === 'portrait' ? '64px' : variant === 'compact' ? '28px' : 'clamp(14px, 2.5vw, 42px)', fontWeight:'900',
-            color: tc, textShadow: `0 1px 4px ${tc}60`
-          }}>
-            {pet.emoji || (pet.name || '?')[0]}
-          </div>
+          <ModelPortrait key={`${pet.id}:${visual.url || ''}`} pet={pet} art={visual.url} />
           {pet.isFusedShiny ? (
             <div style={{
               position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
@@ -1463,9 +1421,6 @@ const [pendingTask, setPendingTask] = useState(null);
           ) : null}
         </div>
       );
-    }
-    
-    return <span className="pet-avatar-emoji">{visual.emoji || pet.emoji || '🐾'}</span>;
   };
   // ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
     // 缓存技能列表 (避免重复计算)
@@ -1535,7 +1490,19 @@ const [fusionParent, setFusionParent] = useState(null); // 融合父本
   });
   const [playerPos, setPlayerPos] = useState(() => sanitizeSavedPlayerPos(savedData.savedPlayerPos));
   const [routeMode, setRouteMode] = useState(null);
-  useEffect(() => { setRouteMode(null); }, [currentMapId]);
+  const [fieldLayer, setFieldLayer] = useState(null);
+  const [encounter, setEncounter] = useState(null);
+  useEffect(() => { setRouteMode(null); setFieldLayer(null); }, [currentMapId]);
+  useEffect(() => { if (view !== 'grid_map') setFieldLayer(null); }, [view]);
+  useEffect(() => {
+    if (!encounter) return;
+    const timer = window.setTimeout(() => {
+      setEncounter(null);
+      encounter.run();
+    }, encounter.delay);
+    return () => window.clearTimeout(timer);
+  }, [encounter]);
+  const queueEncounter = (run, delay = 200) => setEncounter({run, delay});
   const [playerFacing, setPlayerFacing] = useState(['up', 'down', 'left', 'right'].includes(savedData.savedPlayerFacing) ? savedData.savedPlayerFacing : 'down');
   const mapMoveLockRef = useRef(false);
   const postBattleSafeStepsRef = useRef(0);
@@ -1595,7 +1562,7 @@ const [showAvatarSelector, setShowAvatarSelector] = useState(false);
 // 【新增】全局探索日志状态
   const [globalLogs, setGlobalLogs] = useState([
     { time: '系统', msg: '欢迎来到超级精灵 RPG 世界！' },
-    { time: '系统', msg: '请使用方向键或 WASD 移动。' }
+    { time: '系统', msg: '点击地面、方向键或 WASD 均可移动。' }
   ]);
    const [messageBox, setMessageBox] = useState(null); 
    const [mapToast, setMapToast] = useState(null);
@@ -10792,7 +10759,7 @@ const useGrowthItem = (petIndex, itemId) => {
               showMapToast('🫧', '水底宝箱', `发现古老宝箱！+${pearlGold.toLocaleString()} 金币`, 2500);
               return;
            } else if (surfRoll < 0.30) {
-              setTimeout(() => startBattle(null, 'water_special'), 200);
+              queueEncounter(() => startBattle(null, 'water_special'));
               return;
            } else if (surfRoll < 0.45) {
               const smallGold = _.random(100, 500);
@@ -10843,7 +10810,7 @@ const useGrowthItem = (petIndex, itemId) => {
               updateAchStat({ totalGoldEarned: mineralGold });
               showMapToast('⛏️', '采集矿物', `矿物碎片 +${mineralGold} 金币`, 2500);
            } else if (mineRoll < 0.85) {
-              setTimeout(() => startBattle(null, 'rock_special'), 200);
+              queueEncounter(() => startBattle(null, 'rock_special'));
            } else {
               const healAmt = 30;
               const newParty = [...party];
@@ -10893,7 +10860,7 @@ const useGrowthItem = (petIndex, itemId) => {
           }
           const godId = _.sample(godPool);
           showMapToast('⚡', '祭坛召唤！', '强烈能量爆发！传说精灵出现！', 2000);
-          setTimeout(() => startBattle({ id: currentMapId, name: '被祭坛召唤的神兽', lvl: [mapLv, mapLv], pool: [godId], drop: 5000 }, 'wild_god'), 1500);
+          queueEncounter(() => startBattle({ id: currentMapId, name: '被祭坛召唤的神兽', lvl: [mapLv, mapLv], pool: [godId], drop: 5000 }, 'wild_god'), 1500);
         }
         return;
       }
@@ -10991,7 +10958,7 @@ const useGrowthItem = (petIndex, itemId) => {
         if (mapInfo) {
           setMapGrid(prev => { const g = prev.map(r => [...r]); g[y][x] = 2; return g; });
           showMapToast('⚔️', '精英训练家！', '前方有一位强大的训练家！');
-          setTimeout(() => startBattle(mapInfo, 'trainer'), 300);
+          queueEncounter(() => startBattle(mapInfo, 'trainer'), 300);
         } else {
           showMapToast('❓', '异常', '地图数据加载失败', 2000);
         }
@@ -11006,7 +10973,7 @@ const useGrowthItem = (petIndex, itemId) => {
         if (mapInfo) {
           setMapGrid(prev => { const g = prev.map(r => [...r]); g[y][x] = 2; return g; });
           showMapToast('🏴', '赏金猎人！', '击败他可获得双倍金币和经验！');
-          setTimeout(() => startBattle({...mapInfo, isBounty: true}, 'trainer'), 300);
+          queueEncounter(() => startBattle({...mapInfo, isBounty: true}, 'trainer'), 300);
         } else {
           showMapToast('❓', '异常', '地图数据加载失败', 2000);
         }
@@ -11213,7 +11180,7 @@ const useGrowthItem = (petIndex, itemId) => {
         if (terr && terr.owner !== kingdomWar.faction && terr.owner !== 'neutral') {
           const kwRate = terr.contested ? 0.12 : 0.06;
           if (Math.random() < kwRate) {
-            setTimeout(() => startBattle(mapInfo, 'kingdom_war'), 200);
+            queueEncounter(() => startBattle(mapInfo, 'kingdom_war'));
             return;
           }
         }
@@ -11236,16 +11203,16 @@ const useGrowthItem = (petIndex, itemId) => {
               (kingdomWar.recruitedGenerals || []).map(g => g.id)
             );
             if (gen) {
-              setTimeout(() => startBattle(mapInfo, 'general', { generalData: gen }), 200);
+              queueEncounter(() => startBattle(mapInfo, 'general', { generalData: gen }));
             } else {
-              setTimeout(() => startBattle(mapInfo, 'trainer'), 200);
+              queueEncounter(() => startBattle(mapInfo, 'trainer'));
             }
           } else {
-            setTimeout(() => startBattle(mapInfo, 'trainer'), 200);
+            queueEncounter(() => startBattle(mapInfo, 'trainer'));
           }
       } else if (roll < trainerRate + encounterRate) {
           const isDouble = party.filter(p => p.currentHp > 0).length >= 2 && Math.random() < 0.12;
-          setTimeout(() => startBattle(mapInfo, isDouble ? 'wild_double' : 'wild'), 200);
+          queueEncounter(() => startBattle(mapInfo, isDouble ? 'wild_double' : 'wild'));
       }
     }
   }, [playerPos, mapGrid, currentMapId, mapProgress, badges, inventory, storyProgress, storyStep, kingdomWar, party]);
@@ -11256,7 +11223,7 @@ const useGrowthItem = (petIndex, itemId) => {
     setView('world_map');
   };
 
-  const mapInputBlocked = view !== 'grid_map' || commandMenuOpen || shopMode || pcMode || isDialogVisible ||
+  const mapInputBlocked = view !== 'grid_map' || !!encounter || !!fieldLayer || commandMenuOpen || shopMode || pcMode || isDialogVisible ||
     fusionMode || teamMode || activityModal || merchantItems || activityCenter || pvpMode ||
     ecoPanelOpen || fusionHubOpen || confirmModal || viewStatPet || equipModalOpen ||
     gymEntryModal || ecoCrisisModal || ecoBranchModal || ecoRouteModal || nonCombatModal ||
@@ -11303,11 +11270,27 @@ const useGrowthItem = (petIndex, itemId) => {
       }
   };
 
+  const walk = useFieldWalk({ grid:mapGrid, mapId:currentMapId, player:playerPos, blocked:!!mapInputBlocked,
+    perform:performMapAction, unavailable:() => showMapToast('!', '无法抵达', '前方有障碍或必经事件', 1600) });
+  const startWalk = cell => {
+    if (mapInputBlocked && fieldLayer !== 'atlas') return;
+    setFieldLayer(null);
+    setRouteMode(null);
+    walk.start(cell);
+  };
+  const previewRoute = mode => {
+    if (mapInputBlocked) return;
+    walk.stop();
+    setRouteMode(prev => prev === mode ? null : mode);
+  };
+  const openStudio = () => { if (!mapInputBlocked && party.length) setFieldLayer('studio'); };
+
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey &&
           !confirmModal && !viewStatPet && !petPicker && !messageBox && !equipModalOpen && !fruitPickModal && !showKeyHelp) {
-        if (view === 'grid_map' && teamMode) setTeamMode(false);
+        if (!mapInputBlocked && walk.target) walk.stop();
+        else if (view === 'grid_map' && teamMode) setTeamMode(false);
         else if (view === 'bag') {
           if (selectedBagItem) setSelectedBagItem(null);
           else if (bagSearch || bagCategory !== '全部') { setBagSearch(''); setBagCategory('全部'); }
@@ -11325,6 +11308,7 @@ const useGrowthItem = (petIndex, itemId) => {
       const action = actions[e.key] || actions[e.key.toLowerCase()];
       if (!action || (action === 'interact' && e.repeat)) return;
       e.preventDefault();
+      walk.stop();
       performMapAction(action);
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -20320,7 +20304,7 @@ const renderNameInput = () => {
         <section className="starter-lab-intake" aria-label="训练师档案">
           <div className="starter-lab-professor">
             <div className="starter-lab-avatar">
-              <img src={NPC_SPRITES.professor} alt="大木博士" />
+              <ModelPortrait role="professor" alt="研究所博士" />
             </div>
             <div className="starter-lab-dialogue">
               <span>大木博士</span>
@@ -20848,7 +20832,9 @@ const renderMenu = () => {
           <div className="panel-card map-lead" style={{padding:'0', background:'rgba(10,20,40,0.5)', borderRadius:'14px', overflow:'hidden', boxShadow:'none', border:'1px solid rgba(143,216,255,0.1)'}}>
             <div style={{height:'4px', background:`linear-gradient(90deg, ${typeColor}, ${typeColor}80)`}} />
             <div style={{padding:'14px', textAlign:'center'}}>
-              <div className="map-lead-sprite" style={{fontSize:'52px', filter:'drop-shadow(0 3px 6px rgba(0,0,0,0.12))', animation:'float 3s ease-in-out infinite', lineHeight:1}}>{renderAvatar(leader)}</div>
+              <button type="button" className="map-lead-sprite" title="伙伴展示" aria-label="伙伴展示" onClick={openStudio}>
+                {renderAvatar(leader)}<span><Box size={14}/>3D</span>
+              </button>
               <div style={{fontWeight:'800', fontSize:'14px', color:'#e8f3ff', marginTop:'6px'}}>{leader.name} {leader.isShiny && '✨'}</div>
               <div style={{display:'flex', justifyContent:'center', gap:'4px', marginTop:'4px', marginBottom:'8px'}}>
                 <span style={{background:typeColor, color:'#fff', fontSize:'9px', padding:'1px 6px', borderRadius:'4px', fontWeight:'700'}}>{TYPES[leader.type]?.name || leader.type}</span>
@@ -20875,7 +20861,7 @@ const renderMenu = () => {
               </div>
               {ppMax > 0 && <button type="button" className="field-pp" aria-pressed={routeMode === 'heal'}
                 title={['本体招式 · 定位精灵中心', ...moves.map(m => `${m.name}  ${m.pp}/${m.maxPP}`)].join('\n')}
-                onClick={() => setRouteMode(mode => mode === 'heal' ? null : 'heal')}>
+                onClick={() => previewRoute('heal')}>
                 PP <meter value={pp} max={ppMax} low={ppMax * .25} high={ppMax * .5} optimum={ppMax} />
                 <span>{pp}/{ppMax}</span>
               </button>}
@@ -21612,11 +21598,12 @@ const renderMenu = () => {
       storyStep,
       { x: GRID_W - 2, y: GRID_H - 2 }
     );
-    const route = routeMode === 'heal' ? findFieldRoute(mapGrid, playerPos)
+    const route = walk.target ? walk.path : routeMode === 'heal' ? findFieldRoute(mapGrid, playerPos)
       : routeMode === 'story' && storyObjective ? findFieldRoute(mapGrid, playerPos, storyObjective) : null;
-    const goal = routeMode === 'heal' ? route?.[route.length - 1] : storyObjective;
+    const goal = walk.target || (routeMode === 'heal' ? route?.[route.length - 1] : storyObjective);
     const routeCells = new Set(route?.map(cell => `${cell.x},${cell.y}`));
-    const routeTitle = routeMode === 'heal' ? '精灵中心 · 免费恢复' : storyObjective?.name || '本区暂无主线';
+    const routeTitle = walk.target ? fieldName(mapGrid, walk.target, storyObjective)
+      : routeMode === 'heal' ? '精灵中心 · 免费恢复' : storyObjective?.name || '本区暂无主线';
     const theme = THEME_CONFIG[currentMapInfo.type] || THEME_CONFIG.grass;
     const mapPixelTheme = getMapPixelTheme(currentMapInfo);
     
@@ -21633,6 +21620,7 @@ const renderMenu = () => {
       <div
         className={`screen grid-screen game-ui-wrapper grid-screen-redesign ${theme.cssClass} map-biome-${mapPixelTheme.biome} map-pattern-${mapPixelTheme.pattern}`}
         data-map-name={currentMapInfo?.name || '未知区域'}
+        inert={encounter ? '' : undefined}
         data-map-biome={mapPixelTheme.label}
         style={{
           ...mapPixelTheme.vars,
@@ -21703,6 +21691,13 @@ const renderMenu = () => {
 
             {/* 右侧：坐标 + 设置 */}
             <div style={{ display:'flex', alignItems:'center', gap:'8px' }}>
+              {!!party.length && <button type="button" className="field-squad" onClick={openStudio} title="伙伴展示" aria-label="伙伴展示">
+                <Box size={16}/>3D
+                <span>{party.slice(0,6).map((p,i) => {
+                  const ratio = Math.max(0,Math.min(1,p.currentHp/Math.max(1,getStats(p).maxHp)));
+                  return <i key={p.uid || i} style={{'--hp':`${ratio*100}%`,color:ratio>.5 ? '#6ada8d' : ratio>.2 ? '#ffb452' : '#ff6f67'}}/>;
+                })}</span>
+              </button>}
               <button type="button" className="grid-settings-btn" onClick={() => setView('settings')} title="游戏设置" style={{
                 fontSize:'14px', lineHeight:1, padding:'4px 8px', borderRadius:'8px',
                 border:'1px solid rgba(0,0,0,0.08)', background:'rgba(255,255,255,0.75)', cursor:'pointer',
@@ -21718,21 +21713,28 @@ const renderMenu = () => {
           </div>
           <div className="grid-quest-banner field-route">
             <button type="button" disabled={!storyObjective} aria-pressed={routeMode === 'story' && !!storyObjective}
-              title="切换主线路线" onClick={() => setRouteMode(mode => mode === 'story' ? null : 'story')}><Route size={15}/>主线</button>
+              title="切换主线路线" onClick={() => previewRoute('story')}><Route size={15}/>主线</button>
             <button type="button" aria-pressed={routeMode === 'heal'} title="切换最近的精灵中心路线"
-              onClick={() => setRouteMode(mode => mode === 'heal' ? null : 'heal')}><HeartPulse size={15}/>补给</button>
+              onClick={() => previewRoute('heal')}><HeartPulse size={15}/>补给</button>
             <strong title={routeTitle}>{routeTitle}</strong>
             <span>{route ? `${route.length} 步` : routeMode && (storyObjective || routeMode === 'heal') ? '暂无直达路线' : ''}
-              {goal && `  (${goal.x}, ${goal.y})`}</span>
+              {goal && <small> ({goal.x}, {goal.y})</small>}</span>
+            {walk.target ? <button type="button" className="walk-stop" onClick={walk.stop} title="停止行走"><Square size={13} fill="currentColor"/>停止</button>
+              : goal && <button type="button" className="walk-go" onClick={() => startWalk(goal)} disabled={!!mapInputBlocked || (routeMode && !route?.length)}
+                title={`前往${routeTitle}`}><Navigation size={14} />前往</button>}
           </div>
-          {/* 2D 视口地图 - 自适应铺满 */}
+          {/* 视口与寻路共用同一份地图坐标 */}
           <div className="grid-viewport-v2 map-viewport-frame" ref={mapViewportRef} style={{
               '--map-bg': theme.bg,
               '--map-accent': mapPixelTheme.vars['--map-accent'],
               flex: 1, position: 'relative', borderRadius: '12px',
               overflow: 'hidden', background: theme.bg || '#2d5a3d'
           }}>
-            {mapGrid.length > 0 && (() => {
+            {mapGrid.length > 0 && <FieldScene grid={mapGrid} mapId={currentMapId} theme={mapPixelTheme} player={playerPos}
+              facing={playerFacing} leader={party.find(p => p?.currentHp > 0) || party[0]}
+              objective={storyObjective} route={route} phase={timePhase} weather={currentWeatherKey}
+              onWalk={startWalk} paused={!!fieldLayer} blocked={!!mapInputBlocked}
+              renderFallback={() => {
               const vpW = mapViewportSize.width;
               const vpH = mapViewportSize.height;
               const VIEW_COLS = Math.max(13, Math.ceil(vpW / 46) | 1);
@@ -21755,8 +21757,6 @@ const renderMenu = () => {
               const offsetY = cameraOffset(vpH, totalH, playerPos.y - camY);
 
               const leaderPet = party.find(p => p && p.currentHp > 0) || party[0];
-              const leaderSprite = leaderPet ? getSpriteUrl(leaderPet) : null;
-              const leaderIsDigimon = leaderSprite && leaderSprite.includes('digi-api.com');
 
               const rows = [];
               for (let vy = 0; vy < VIEW_ROWS; vy++) {
@@ -21867,11 +21867,12 @@ const renderMenu = () => {
                     content = (<div className="npc-icon npc-enemy npc-lv3"><div className="npc-head" /><div className="npc-body" /><div className="npc-bubble" style={{background:'#FF9800'}}>💰</div></div>);
                   }
 
-                  const tileTitle = type === 7 ? '高草丛 (遇敌率高)' : type === 5 ? '沙地 (遇敌率低)' : type === 2 ? '平地 (遇敌率中)' : type === 8 ? '精灵中心 (免费回复)' : type === 9 ? (storyObjective?.kind === 'gym' && storyObjective.x === wx && storyObjective.y === wy ? '道馆（当前主线目标）' : '道馆') : type === 4 ? '宝箱' : undefined;
+                  const tileTitle = fieldName(mapGrid, {x:wx,y:wy}, storyObjective);
                   cells.push(
                     <div key={`${vx}-${vy}`}
                       className={`mt-cell ${tileClass}`}
                       title={tileTitle}
+                      onClick={() => startWalk({x:wx,y:wy})}
                       style={{width:TILE_SZ, height:TILE_SZ, animationDelay: type===7||type===3 ? `${seed*0.15}s` : undefined}}
                     >
                       {content}
@@ -21882,14 +21883,7 @@ const renderMenu = () => {
                           className="player-marker player-walking"
                           data-facing={playerFacing}
                         >
-                          {leaderSprite ? (
-                            <img src={leaderSprite} alt="首发精灵" className={`player-pet-img ${leaderIsDigimon ? 'pet-avatar-digimon' : ''}`} onError={e => { e.target.style.display='none'; e.target.nextSibling.style.display='flex'; }} />
-                          ) : null}
-                          <div className="player-fallback" style={{display: leaderSprite ? 'none' : 'flex'}}>
-                            {trainerAvatar && trainerAvatar.startsWith('http')
-                              ? <img src={trainerAvatar} alt="" style={{width:32,height:32,objectFit:'contain'}} />
-                              : (trainerAvatar || '🧢')}
-                    </div>
+                          {leaderPet ? renderAvatar(leaderPet) : renderAvatarImg(trainerAvatar, 32)}
                           <div className="player-shadow" />
                         </div>
                       )}
@@ -21909,10 +21903,16 @@ const renderMenu = () => {
                   {rows}
                 </div>
               );
-            })()}
+            }} />}
             {/* 环境层只覆盖地图画面，不再压暗标题、任务、侧栏与底部菜单。 */}
             {renderEnvironmentOverlay('map')}
             <div className="map-vignette" />
+            <FieldNavigator grid={mapGrid} player={playerPos} pattern={mapPixelTheme.pattern} objective={storyObjective} route={route}
+              onOpen={() => { if (!mapInputBlocked) setFieldLayer('atlas'); }} />
+            {fieldLayer === 'atlas' && <FieldAtlas grid={mapGrid} player={playerPos} name={currentMapInfo.name}
+              pattern={mapPixelTheme.pattern} objective={storyObjective} initial={goal} onWalk={startWalk} onClose={() => setFieldLayer(null)} />}
+            {fieldLayer === 'studio' && !!party.length && <CompanionStudio party={party} getStats={getStats}
+              types={TYPES} renderAvatar={renderAvatar} onClose={() => setFieldLayer(null)} />}
           </div>
           <MapCommandDock
             open={commandMenuOpen} setOpen={setCommandMenuOpen}
@@ -24578,26 +24578,14 @@ const renderMenu = () => {
           💾 {autoSaveMsg}
         </div>
       )}
-      {/* 移动端精灵状态栏 - 仅在地图视图显示 */}
-      {view === 'grid_map' && <div className="mobile-party-bar">
-        {party.slice(0,6).map((p,i) => {
-          const s = getStats(p); const hpPct = Math.min(100, Math.round((p.currentHp/Math.max(1,s.maxHp))*100));
-          const hpColor = hpPct > 50 ? '#4caf50' : hpPct > 20 ? '#ff9800' : '#f44336';
-          return <div key={p.uid||i} style={{display:'flex',flexDirection:'column',alignItems:'center',minWidth:'36px'}}>
-            <div style={{fontSize:'14px',lineHeight:1}}>{p.emoji||'❓'}</div>
-            <div style={{width:'32px',height:'3px',borderRadius:'2px',background:'rgba(255,255,255,0.2)',marginTop:'2px',overflow:'hidden'}}>
-              <div style={{width:`${hpPct}%`,height:'100%',background:hpColor,borderRadius:'2px',transition:'width 0.3s'}}/>
-            </div>
-          </div>;
-        })}
-      </div>}
       {/* 快捷键帮助面板 */}
       {showKeyHelp && (
         <div onClick={() => setShowKeyHelp(false)} style={{position:'fixed',inset:0,zIndex:100001,background:'rgba(0,0,0,0.7)',display:'flex',alignItems:'center',justifyContent:'center',backdropFilter:'blur(4px)'}}>
           <div onClick={e=>e.stopPropagation()} style={{background:'linear-gradient(145deg,#1a1a2e,#16213e)',borderRadius:20,padding:'28px 32px',maxWidth:360,width:'90%',color:'#fff',boxShadow:'0 16px 48px rgba(0,0,0,0.5)'}}>
             <div style={{fontSize:18,fontWeight:800,marginBottom:16,textAlign:'center'}}>⌨️ 快捷键一览</div>
             {[
-              ['WASD / 方向键', '移动'],
+              ['WASD / 方向键', '移动或接管行走'],
+              ['单击地面 / 地标', '前往目标，Esc 停步'],
               ['空格', '与面前的NPC/地块交互'],
               ['空格 (对话中)', '推进对话'],
               ['M / T / B / 斜杠', '地图、队伍、背包、搜索'],
